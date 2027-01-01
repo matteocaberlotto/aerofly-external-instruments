@@ -59,6 +59,41 @@ class TestServer(unittest.TestCase):
         self.assertIsNone(normalize(frame(nav1_frequency=0))['nav1'])
         self.assertIsNone(normalize(frame())['nav2'])
         self.assertIsNone(normalize(frame(nav1_frequency=float('nan')))['nav1'])
+    def test_systems_normalization(self):
+        d=normalize(frame(engine_running_1=1,engine_running_2=0,
+                          engine_throttle_1=.78,engine_throttle_2=0,
+                          throttle=.39,gear=.5,flaps=.25,
+                          parking_brake=1,on_ground=0,angle_of_attack=math.radians(4.2)))
+        self.assertIs(d['engine_running_1'],True)
+        self.assertIs(d['engine_running_2'],False)
+        self.assertEqual(d['engine_throttle_1'],.78)
+        self.assertEqual(d['engine_throttle_2'],0)
+        self.assertEqual(d['throttle'],.39)
+        self.assertEqual(d['gear'],.5)
+        self.assertEqual(d['flaps'],.25)
+        self.assertIs(d['parking_brake'],True)
+        self.assertIs(d['on_ground'],False)
+        self.assertAlmostEqual(d['angle_of_attack'],4.2)
+        d=normalize(frame(gear=1,flaps=0,angle_of_attack=0,parking_brake=False))
+        self.assertEqual(d['gear'],1)
+        self.assertEqual(d['flaps'],0)
+        self.assertEqual(d['angle_of_attack'],0)
+        self.assertIs(d['parking_brake'],False)
+    def test_systems_unknown_and_invalid(self):
+        fields=('engine_running_1','engine_running_2','engine_throttle_1','engine_throttle_2',
+                'throttle','gear','flaps','parking_brake','on_ground','angle_of_attack')
+        d=normalize(frame())
+        for field in fields:
+            self.assertIsNone(d[field],field)
+        d=normalize(frame(engine_running_1=2,engine_running_2=-1,engine_throttle_1=-.5,
+                          engine_throttle_2=1.5,throttle=float('nan'),gear=3,flaps=True,
+                          parking_brake=.5,on_ground='1',angle_of_attack=float('inf')))
+        for field in fields:
+            self.assertIsNone(d[field],field)
+        # Numerical noise around the documented 0..1 endpoints is harmless.
+        d=normalize(frame(gear=1.0000001,flaps=-.0000001))
+        self.assertEqual(d['gear'],1)
+        self.assertEqual(d['flaps'],0)
     def test_heading_cardinals(self):
         for angle,expected in [(0,90),(90,0),(180,270),(270,180),(-90,180),(360,90)]:
             d=normalize(frame(true_heading=math.radians(angle)))
@@ -81,6 +116,11 @@ class TestServer(unittest.TestCase):
                 self.assertAlmostEqual(data['frame']['heading'],45,delta=.1)
                 self.assertAlmostEqual(data['frame']['nav1'],112.5)
                 self.assertAlmostEqual(data['frame']['nav2'],115.8)
+                self.assertIs(data['frame']['engine_running_1'],True)
+                self.assertAlmostEqual(data['frame']['engine_throttle_1'],.72,delta=.01)
+                self.assertEqual(data['frame']['gear'],0)
+                self.assertEqual(data['frame']['flaps'],.25)
+                self.assertAlmostEqual(data['frame']['angle_of_attack'],4.2,delta=.1)
             finally: stop.set();worker.join(timeout=1)
     def test_reject_unknown_schema(self):
         with self.assertRaises(ValueError):normalize({'schema':'other'})
@@ -112,7 +152,7 @@ class TestServer(unittest.TestCase):
             worker=threading.Thread(target=reader_loop,args=(store,stop),daemon=True);worker.start()
             peer,_=sim.accept()
             with peer:
-                payload=json.dumps(frame()).encode()+b'\n'
+                payload=json.dumps(frame(engine_running_1=1,engine_throttle_1=.78,gear=.5,flaps=.25)).encode()+b'\n'
                 peer.sendall(payload[:31]);peer.sendall(payload[31:])
                 deadline=time.monotonic()+2
                 while store.snapshot()['status']!='live' and time.monotonic()<deadline: time.sleep(.02)
@@ -123,7 +163,14 @@ class TestServer(unittest.TestCase):
                 url=f'http://127.0.0.1:{api.server_port}'
                 try:
                     with urllib.request.urlopen(url+'/?view=pfd') as r: self.assertIn(b'Primary flight display',r.read())
-                    with urllib.request.urlopen(url+'/api/state') as r: self.assertEqual(json.load(r)['status'],'live')
+                    with urllib.request.urlopen(url+'/api/state') as r:
+                        state=json.load(r)
+                        self.assertEqual(state['status'],'live')
+                        self.assertEqual(state['frame']['engine_throttle_1'],.78)
+                        self.assertEqual(state['frame']['gear'],.5)
+                        self.assertIs(state['frame']['engine_running_1'],True)
+                    with urllib.request.urlopen(url+'/?view=sys') as r:
+                        self.assertIn(b'Systems display',r.read())
                     with urllib.request.urlopen(url+'/api/events') as r: self.assertEqual(json.loads(r.readline()[6:])['status'],'live')
                     with urllib.request.urlopen(url+'/api/snapshot.json') as r: self.assertEqual(json.load(r)['raw']['schema'],'aerofly-reader-telemetry')
                 finally:

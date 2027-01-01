@@ -1,6 +1,6 @@
-# Aerofly External Instruments — v0.1.0-alpha4
+# Aerofly External Instruments — v0.2.0-alpha1
 
-A lightweight, read-only set of original generic flight instruments for Aerofly FS 4 on Windows. The browser displays an independently drawn PFD, ND and moving map. No cockpit textures are extracted, no commands are sent to the aircraft, and there is no dependency on the PAP3 plugin.
+A lightweight, read-only set of original generic flight instruments for Aerofly FS 4 on Windows. The browser displays an independently drawn PFD, ND, moving map and Systems Display (SYS). No cockpit textures are extracted, no commands are sent to the aircraft, and there is no dependency on the PAP3 plugin.
 
 **For simulation only. Alpha build: real Aerofly data and display conventions still need validation on the simulator.**
 
@@ -24,15 +24,22 @@ A lightweight, read-only set of original generic flight instruments for Aerofly 
 | PFD | http://127.0.0.1:8090/?view=pfd |
 | ND | http://127.0.0.1:8090/?view=nd |
 | Moving map | http://127.0.0.1:8090/?view=map |
+| Systems Display | http://127.0.0.1:8090/?view=sys |
+| Map + SYS (one display) | http://127.0.0.1:8090/?view=map-sys |
 | Diagnostics | http://127.0.0.1:8090/?view=diag |
 
 ## Two external monitors
 
-Alpha3 adds a **PFD + ND** view (the new **PFD + ND** navigation button). Open the paired view at <http://127.0.0.1:8090/?view=dual> on one monitor and the separate map view at <http://127.0.0.1:8090/?view=map> on the other. Press F11 or use the fullscreen button in each window.
+Open these two windows and move each to its own monitor:
 
-The paired view uses one compact toolbar, no duplicate panel headers or footer, and a compact 512×560 rendering layout for narrow instrument areas (e.g. 1024×600 overall). The ND range selector remains in the toolbar and the renderers use uniform scaling, not stretched graphics. Other views remain independent.
+- Monitor 1: **PFD + ND** — <http://127.0.0.1:8090/?view=dual>
+- Monitor 2: **Map + SYS** — <http://127.0.0.1:8090/?view=map-sys>
 
-To update an existing alpha2 installation, stop the server, update `server.py` and the three files in `web/`, and restart `start.bat`. Keep your existing `data/` directory, including downloaded POIs. The Reader DLL and telemetry conversion are unchanged.
+Press F11 or use the fullscreen button in each window. If you prefer the full-width map on monitor 2, its original standalone view remains available. All shows the four instruments in a 2×2 grid.
+
+Each paired view has one compact toolbar and no footer. The ND range selector remains in the toolbar; the map keeps its zoom, Follow and Basemap controls. The map in the second pair is slightly wider than SYS. The renderers use compact layouts for narrow instrument areas (e.g. 1024×600 overall) and uniform scaling.
+
+To update an existing alpha4 installation, stop the server, update `server.py` and the three files in `web/`, and restart `start.bat`. Keep your existing `data/` directory, including downloaded POIs. The Reader DLL and existing telemetry conversions are unchanged.
 
 ## Test without Aerofly
 
@@ -43,10 +50,30 @@ Double-click **demo.bat**. Every view is marked DEMO and uses explicit synthetic
 - **PFD:** live horizon, pitch ladder, bank scale, IAS tape, altitude tape (MSL), vertical-speed indication, magnetic-heading tape, selected heading and altitude, Mach, GS and AGL. AP status indicates only the actual AP master flag, not mode annunciation. Speed-limit stripes appear when valid VS0/VNE data exist.
 - **ND:** magnetic heading-up compass rose, selected heading bug, derived ground track, range rings (5–320 NM), nearby airports and radio aids from the POI database, NAV radio frequencies and selected courses. Station symbols are geographic points, not indications of radio reception.
 - **Map:** North-up with follow, drag to pan, zoom, true heading aircraft marker, actual position history and POIs. The schematic gridded map works offline; optionally enable **Basemap** for network tiles (OpenStreetMap, best effort, usage policy applies). No tile prefetch or bulk caching. Only visible tiles are requested. Tile rendering has not been tested against the live provider.
+- **SYS:** original, aircraft-independent engine and configuration display. Shows two reported engine channels (running status and throttle-lever position), overall throttle, global gear position, flap extension, parking brake, ground/airborne state and angle of attack. See the table below for the data mapping and limitations.
 - The app never presents invented ILS deviations, Flight Director bars, FMA modes, barometer settings, or FMC routes. These are currently unavailable/unverified using the Reader schema. Selected NAV course is not a CDI reading; the ND is not a replica of the onboard FMS.
 - Track is estimated from successive position samples, invalidated at very low speed, on telemetry breaks or large jumps. It is not instantaneous simulator track.
-- When data goes stale/disconnects, PFD and ND are replaced by explicit warning screens, while the map flags the last position as stale.
+- When data goes stale/disconnects, PFD, ND and SYS are replaced by explicit warning screens, while the map flags the last position as stale.
 - ND range and map zoom/basemap preference persist locally in the browser.
+
+## Systems Display telemetry
+
+SYS uses only existing Reader fields:
+
+| Indication | Raw field(s) | Interpretation |
+|---|---|---|
+| Engine state | `engine_running_1`, `engine_running_2` | Boolean / 0 or 1 |
+| Engine throttle lever | `engine_throttle_1`, `engine_throttle_2` | 0–1 → 0–100% |
+| Overall throttle | `throttle` | 0–1 → 0–100% |
+| Gear | `gear` | Global position: up, intermediate or down |
+| Flaps | `flaps` | Normalized extension, not degrees or detent number |
+| Parking brake | `parking_brake` | Boolean / 0 or 1 |
+| Ground state | `on_ground` | Boolean / 0 or 1 |
+| Angle of attack | `angle_of_attack` | Radians → degrees |
+
+A missing or invalid field is shown as unavailable rather than converted to zero. A valid zero remains zero. Two engine channels are shown because those are the fields exposed by the Reader; they do not establish the number of engines fitted to an aircraft. In particular, single-engine and fixed-gear aircraft may report unused channels or non-applicable fields as zero. Throttle position is not N1, N2, thrust, RPM, EGT or fuel flow; gear position is not individual wheel/leg lock confirmation. Actual aileron, elevator, rudder and spoiler positions and other system parameters are not exposed by the schema and are not simulated by this display.
+
+The new fields still need validation on the live simulator; the demo values are explicitly synthetic. Use Diagnostics → Export JSON if a value does not match the cockpit.
 
 ## Points of interest
 
@@ -106,7 +133,7 @@ If port 8090 is in use, use `start.bat --port 8091`. If Reader is configured on 
 
 ## Architecture
 
-AeroflyReader TCP NDJSON -> Python standard-library receiver -> unit normalization, latest-frame store -> local HTTP/SSE server (~30 updates/s) -> browser Canvas renderers. No external frontend packages or mandatory network connection. PFD/ND/Map are decoupled from the protocol adapter for later simulator integrations.
+AeroflyReader TCP NDJSON -> Python standard-library receiver -> unit normalization, latest-frame store -> local HTTP/SSE server (~30 updates/s) -> browser Canvas renderers. No external frontend packages or mandatory network connection. PFD/ND/Map/SYS are decoupled from the protocol adapter for later simulator integrations.
 
 ## Tests
 
@@ -114,7 +141,7 @@ AeroflyReader TCP NDJSON -> Python standard-library receiver -> unit normalizati
 python -m unittest discover -s tests -v
 node tests/test_frontend.js
 ```
-Python tests cover unit conversion, frame fragmentation, schema rejection, stale data and track, POI loading, and synthetic TCP-to-SSE HTTP loopback. Node tests use a DOM/Canvas stand-in to catch rendering execution errors, not pixel or browser compatibility. Alpha1 was confirmed to work on the user’s simulator. Alpha2 heading and altitude corrections were confirmed on the live simulator. Alpha3 adds the paired view and its range-control/rendering tests; live browser layout at 1024×600 remains to be verified. External tools/SDK references:
+Python tests cover unit conversion, frame fragmentation, schema rejection, stale data and track, POI loading, and synthetic TCP-to-SSE HTTP loopback. Node tests use a DOM/Canvas stand-in to catch rendering execution errors, not pixel or browser compatibility. Alpha1 was confirmed to work on the user’s simulator. Alpha2 heading and altitude corrections were confirmed on the live simulator. Alpha3 paired layout and alpha4 radio frequency corrections were confirmed by the user. v0.2.0-alpha1 adds synthetic-data tests for systems normalization, unknown values, stale state and both new views. The new SYS values and paired map/SYS layout still need live validation. External tools/SDK references:
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge>
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge/tree/main/simplified>
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge/tree/main/simplified/sdk>

@@ -8,8 +8,8 @@ const fmt=(x,n=0)=>finite(x)?x.toFixed(n):'—';
 const signed=x=>finite(x)?(x>0?'+':'')+Math.round(x):'—';
 const hdg=x=>finite(x)?String(Math.round(wrap(x))%360||360).padStart(3,'0'):'---';
 const params=new URLSearchParams(location.search);
-const view=['all','dual','pfd','nd','map','diag'].includes(params.get('view'))?params.get('view'):'all';
-if(view==='dual')document.body.classList.add('dual');
+const view=['all','dual','pfd','nd','map','sys','map-sys','diag'].includes(params.get('view'))?params.get('view'):'all';
+if(view==='dual'||view==='map-sys')document.body.classList.add(view);
 else if(view!=='all'){document.body.classList.add('single');$(view+'Panel').classList.add('selected')}
 document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.dataset.view===view));
 $('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{}};
@@ -241,6 +241,118 @@ function nd(){
  text(c,'HDG '+hdg(d.selected_heading)+'°',cx,compact?518:454,16,MAG,'center',650);
  text(c,range+' NM  •  HDG UP',cx,compact?542:477,12,MUTED);
 }
+
+// Systems Display: only real AeroFlyReader data. No N1/EGT, per-leg locks,
+// or control-surface positions fabricated from unrelated variables.
+const ratioPercent=v=>finite(v)?Math.round(v*100)+'%':'—';
+function gearState(v){
+ if(!finite(v))return {label:'NO DATA',color:MUTED};
+ if(v<=.005)return {label:'UP',color:CYAN};
+ if(v>=.995)return {label:'DOWN',color:CYAN};
+ return {label:'INTERMEDIATE',color:AMBER};
+}
+function engineState(v){
+ if(v===true)return {label:'RUNNING',color:GREEN};
+ if(v===false)return {label:'NOT RUNNING',color:MUTED};
+ return {label:'NO DATA',color:MUTED};
+}
+function parkingState(v){
+ return v===true?{label:'ON',color:AMBER}:v===false?{label:'OFF',color:CYAN}:{label:'—',color:MUTED};
+}
+function groundState(v){
+ return v===true?{label:'ON GROUND',color:CYAN}:v===false?{label:'AIRBORNE',color:GREEN}:{label:'GROUND STATE —',color:MUTED};
+}
+function ratioBar(c,x,y,w,h,v,color=CYAN){
+ roundRect(c,x,y,w,h,4,'#1a2e3a','#344b58');
+ if(finite(v)&&v>0){const fillW=clamp(v,0,1)*w;
+  // Very small nonzero values are still accurate, not expanded to a minimum.
+  c.save();clip(c,x,y,w,h);rect(c,x,y,fillW,h,color);c.restore();
+ }
+ for(const p of [.25,.5,.75])line(c,x+p*w,y+2,x+p*w,y+h-2,'#76929d',.8);
+}
+function dial(c,cx,cy,r,v){
+ const start=150*R,end=390*R;
+ c.lineCap='round';c.lineWidth=7;c.strokeStyle='#263a46';
+ c.beginPath();c.arc(cx,cy,r,start,end);c.stroke();
+ if(finite(v)){
+  c.strokeStyle=CYAN;c.beginPath();c.arc(cx,cy,r,start,start+clamp(v,0,1)*(end-start));c.stroke();
+  const a=start+clamp(v,0,1)*(end-start);
+  line(c,cx,cy,cx+Math.cos(a)*(r-10),cy+Math.sin(a)*(r-10),WHITE,2);
+  c.beginPath();c.arc(cx,cy,3,0,TAU);c.fillStyle=WHITE;c.fill();
+ }
+ c.lineCap='butt';
+ for(const f of [0,.5,1]){
+  const a=start+f*(end-start);
+  line(c,cx+Math.cos(a)*(r+6),cy+Math.sin(a)*(r+6),cx+Math.cos(a)*(r+10),cy+Math.sin(a)*(r+10),MUTED,1);
+ }
+ text(c,'0',cx-Math.cos(30*R)*(r+8)-5,cy+Math.sin(30*R)*(r+8)+8,10,MUTED);
+ text(c,'100',cx+Math.cos(30*R)*(r+8)+9,cy+Math.sin(30*R)*(r+8)+8,10,MUTED);
+}
+function engineCard(c,x,y,w,h,n,running,throttle){
+ roundRect(c,x,y,w,h,6,'#0e1a22','#2d4350');
+ const st=engineState(running);
+ text(c,'ENG '+n,x+12,y+17,13,WHITE,'left',700);
+ text(c,st.label,x+w-12,y+17,11,st.color,'right',700);
+ line(c,x+12,y+31,x+w-12,y+31,'#263b47',1);
+ const r=Math.min(w*.265,h*.26),cx=x+w/2,cy=y+Math.round(h*.49);
+ dial(c,cx,cy,r,throttle);
+ // Value below the dial centre, separated from the needle.
+ text(c,ratioPercent(throttle),cx,y+h-38,29,finite(throttle)?CYAN:MUTED,'center',700);
+ text(c,'THROTTLE LEVER',cx,y+h-15,11,MUTED,'center',650);
+}
+function metricCard(c,x,y,w,h,title,value,color=WHITE){
+ roundRect(c,x,y,w,h,5,'#0e1a22','#2d4350');
+ text(c,title,x+w/2,y+17,11,MUTED,'center',650);
+ text(c,value,x+w/2,y+h*.63,23,color,'center',700);
+}
+function configCard(c,x,y,w,h,d){
+ roundRect(c,x,y,w,h,6,'#0e1a22','#2d4350');
+ const p=16,right=x+w-p;
+ const row=h/2,gy=y+row*.22,fy=y+row*1.22;
+ const st=gearState(d.gear);
+ text(c,'GEAR POSITION',x+p,gy,13,WHITE,'left',700);
+ text(c,st.label,right,gy,13,st.color,'right',700);
+ text(c,'GLOBAL',x+p,gy+20,10,MUTED,'left');
+ text(c,ratioPercent(d.gear),right,gy+20,14,st.color,'right',650);
+ ratioBar(c,x+p,gy+32,w-p*2,11,d.gear,st.color);
+ line(c,x+p,y+row,right,y+row,'#2d4350',1);
+ text(c,'FLAPS',x+p,fy,13,WHITE,'left',700);
+ text(c,ratioPercent(d.flaps),right,fy,20,finite(d.flaps)?CYAN:MUTED,'right',700);
+ text(c,'EXTENSION',x+p,fy+20,10,MUTED,'left');
+ ratioBar(c,x+p,fy+32,w-p*2,11,d.flaps);
+}
+function systems(){
+ const s=canvasSize('sys');if(!s)return;const [c,w,h]=s;if(!isLive())return offline(c,w,h);
+ const d=packet.frame,wide=w/h>=1.25,bw=wide?800:460,bh=wide?500:560;
+ fit(c,w,h,bw,bh);rect(c,0,0,bw,bh,'#050a0f');
+ const ground=groundState(d.on_ground);
+ text(c,'SYSTEMS',12,20,19,CYAN,'left',700);
+ text(c,ground.label,bw-12,20,13,ground.color,'right',700);
+ line(c,12,39,bw-12,39,'#344b58',1.2);
+ const park=parkingState(d.parking_brake),aoa=finite(d.angle_of_attack)?d.angle_of_attack.toFixed(1)+'°':'—';
+ if(wide){
+  text(c,'ENGINE CHANNELS',12,56,11,MUTED,'left',700);
+  text(c,'FLIGHT CONFIGURATION',428,56,11,MUTED,'left',700);
+  engineCard(c,12,72,194,249,1,d.engine_running_1,d.engine_throttle_1);
+  engineCard(c,218,72,194,249,2,d.engine_running_2,d.engine_throttle_2);
+  configCard(c,428,72,360,249,d);
+  metricCard(c,12,340,250,104,'PARK BRAKE',park.label,park.color);
+  metricCard(c,275,340,250,104,'ANGLE OF ATTACK',aoa,finite(d.angle_of_attack)?CYAN:MUTED);
+  metricCard(c,538,340,250,104,'OVERALL THROTTLE',ratioPercent(d.throttle),finite(d.throttle)?CYAN:MUTED);
+  text(c,'Position indications only  •  engine channels reported by the reader',bw/2,476,12,MUTED)
+ }else{
+  text(c,'ENGINE CHANNELS',12,55,11,MUTED,'left',700);
+  engineCard(c,12,68,212,182,1,d.engine_running_1,d.engine_throttle_1);
+  engineCard(c,236,68,212,182,2,d.engine_running_2,d.engine_throttle_2);
+  text(c,'FLIGHT CONFIGURATION',12,267,11,MUTED,'left',700);
+  configCard(c,12,280,436,166,d);
+  metricCard(c,12,460,137,77,'PARK BRAKE',park.label,park.color);
+  metricCard(c,161,460,137,77,'AOA',aoa,finite(d.angle_of_attack)?CYAN:MUTED);
+  metricCard(c,310,460,138,77,'THROTTLE',ratioPercent(d.throttle),finite(d.throttle)?CYAN:MUTED);
+  text(c,'Position indications only • reader channels 1 / 2',bw/2,550,10,MUTED)
+ }
+}
+
 function project(lat,lon,z){const size=256*2**z, a=clamp(lat,-85.05112878,85.05112878)*R;return {x:(lon+180)/360*size,y:(1-Math.asinh(Math.tan(a))/Math.PI)/2*size}}
 function unproject(x,y,z){const size=256*2**z;return [Math.atan(Math.sinh(Math.PI*(1-2*clamp(y,0,size)/size)))/R,wrap(x/size*360)-180]}
 function pxDelta(a,b,z){const size=256*2**z;return ((a-b+size/2)%size+size)%size-size/2}
@@ -306,7 +418,8 @@ function render(now){
   if(performance.now()-arrival>2000&&packet.status==='live'){$('status').textContent='STALE';$('status').className=''}
   if(view==='all'||view==='dual'||view==='pfd')pfd();
   if(view==='all'||view==='dual'||view==='nd')nd();
-  if(view==='all'||view==='map')movingMap();
+  if(view==='all'||view==='map'||view==='map-sys')movingMap();
+  if(view==='all'||view==='sys'||view==='map-sys')systems();
  }
  requestAnimationFrame(render);
 }

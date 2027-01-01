@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 KNOTS = 3600 / 1852
 FEET_PER_METRE = 1 / 0.3048
 FPM = 60 * FEET_PER_METRE
-VERSION = "0.1.0-alpha4"
+VERSION = "0.2.0-alpha1"
 MAX_FRAME = 1_000_000
 
 def num(value):
@@ -33,6 +33,13 @@ def nav_frequency_mhz(value):
     if v is None or v <= 0:
         return None
     return v / 1_000_000 if v >= 1_000_000 else v
+
+def ratio(value):
+    """Documented 0..1 position; do not guess units or turn absence into zero."""
+    v = num(value)
+    if v is None or v < -1e-6 or v > 1+1e-6:
+        return None
+    return min(1.0,max(0.0,v))
 
 def deg(value, wrap=False):
     v = converted(value, 180 / math.pi)
@@ -83,6 +90,17 @@ def normalize(raw, convention='math', bank_sign=1, pitch_sign=1, *,
         course2=heading(raw.get('selected_course_2'),convention),
         nearest=str(raw.get('nearest_airport_id') or '')[:32],
         on_ground=flag('on_ground'), hz=num(raw.get('update_hz')),
+        # Only Reader's documented fields. Engine flags are not engine-count
+        # information, and gear is a global position, not per-leg locks.
+        engine_running_1=flag('engine_running_1'),
+        engine_running_2=flag('engine_running_2'),
+        engine_throttle_1=ratio(raw.get('engine_throttle_1')),
+        engine_throttle_2=ratio(raw.get('engine_throttle_2')),
+        throttle=ratio(raw.get('throttle')),
+        gear=ratio(raw.get('gear')),
+        flaps=ratio(raw.get('flaps')),
+        parking_brake=flag('parking_brake'),
+        angle_of_attack=deg(raw.get('angle_of_attack')),
         **{k:converted(raw.get(k),KNOTS) for k in ('vs0','vs1','vfe','vno','vne')}
     )
 
@@ -198,7 +216,11 @@ def demo_loop(store,stop):
                  ground_speed=250/KNOTS,vertical_speed=1400*math.cos(t/12)/FPM,mach_number=.39,
                  autopilot_master=1,autopilot_heading=h(65),autopilot_altitude=altitude(9000,sel_unit),
                  nav1_frequency=112_500_000,nav2_frequency=115_800_000,selected_course_1=h(42),
-                 nearest_airport_id='LIPZ',on_ground=0)
+                 nearest_airport_id='LIPZ',on_ground=0,
+                 engine_running_1=1,engine_running_2=1,
+                 engine_throttle_1=.72+.08*math.sin(t/6),engine_throttle_2=.71+.08*math.sin(t/6),
+                 throttle=.715+.08*math.sin(t/6),gear=0,flaps=.25,parking_brake=0,
+                 angle_of_attack=math.radians(4.2+.8*math.sin(t/5)))
         store.ingest(raw); stop.wait(1/30)
 
 def load_pois():
