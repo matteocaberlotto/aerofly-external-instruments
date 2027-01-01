@@ -94,6 +94,22 @@ class TestServer(unittest.TestCase):
         d=normalize(frame(gear=1.0000001,flaps=-.0000001))
         self.assertEqual(d['gear'],1)
         self.assertEqual(d['flaps'],0)
+    def test_ground_state_estimate(self):
+        # The DLL may report true or 1 in every phase. Neither controls SYS.
+        for reported in (True, 1, False, 0, None):
+            d=normalize(frame(height=2000,ground_speed=130,on_ground=reported))
+            self.assertEqual(d['ground_state_estimate'],'airborne')
+            d=normalize(frame(height=2,ground_speed=0,on_ground=reported))
+            self.assertEqual(d['ground_state_estimate'],'ground')
+        for height, speed, expected in [
+            (0,0,'ground'),(20,30,'ground'),(21,10,'low_agl'),
+            (5,100,'low_agl'),(50,90,'low_agl'),(51,100,'airborne'),
+            (5,None,'low_agl'),(-1,0,None),(None,0,None),
+        ]:
+            d=normalize(frame(height=height, ground_speed=None if speed is None else speed / (3600 / 1852), on_ground=1),altitude_unit='ft')
+            self.assertEqual(d['ground_state_estimate'],expected,(height,speed))
+        self.assertIs(normalize(frame(height=2000,on_ground=1))['on_ground'],True)
+        self.assertIsNone(normalize(frame(height=float('nan'),on_ground=True))['ground_state_estimate'])
     def test_heading_cardinals(self):
         for angle,expected in [(0,90),(90,0),(180,270),(270,180),(-90,180),(360,90)]:
             d=normalize(frame(true_heading=math.radians(angle)))
@@ -119,6 +135,7 @@ class TestServer(unittest.TestCase):
                 self.assertIs(data['frame']['engine_running_1'],True)
                 self.assertAlmostEqual(data['frame']['engine_throttle_1'],.72,delta=.01)
                 self.assertEqual(data['frame']['gear'],0)
+                self.assertEqual(data['frame']['ground_state_estimate'],'airborne')
                 self.assertEqual(data['frame']['flaps'],.25)
                 self.assertAlmostEqual(data['frame']['angle_of_attack'],4.2,delta=.1)
             finally: stop.set();worker.join(timeout=1)

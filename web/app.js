@@ -260,7 +260,10 @@ function parkingState(v){
  return v===true?{label:'ON',color:AMBER}:v===false?{label:'OFF',color:CYAN}:{label:'—',color:MUTED};
 }
 function groundState(v){
- return v===true?{label:'ON GROUND',color:CYAN}:v===false?{label:'AIRBORNE',color:GREEN}:{label:'GROUND STATE —',color:MUTED};
+ if(v==='airborne')return {label:'AIRBORNE (EST.)',color:GREEN};
+ if(v==='ground')return {label:'GROUND (EST.)',color:CYAN};
+ if(v==='low_agl')return {label:'LOW AGL',color:AMBER};
+ return {label:'GROUND STATE —',color:MUTED};
 }
 function ratioBar(c,x,y,w,h,v,color=CYAN){
  roundRect(c,x,y,w,h,4,'#1a2e3a','#344b58');
@@ -325,7 +328,7 @@ function systems(){
  const s=canvasSize('sys');if(!s)return;const [c,w,h]=s;if(!isLive())return offline(c,w,h);
  const d=packet.frame,wide=w/h>=1.25,bw=wide?800:460,bh=wide?500:560;
  fit(c,w,h,bw,bh);rect(c,0,0,bw,bh,'#050a0f');
- const ground=groundState(d.on_ground);
+ const ground=groundState(d.ground_state_estimate);
  text(c,'SYSTEMS',12,20,19,CYAN,'left',700);
  text(c,ground.label,bw-12,20,13,ground.color,'right',700);
  line(c,12,39,bw-12,39,'#344b58',1.2);

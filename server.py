@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 KNOTS = 3600 / 1852
 FEET_PER_METRE = 1 / 0.3048
 FPM = 60 * FEET_PER_METRE
-VERSION = "0.2.0-alpha1"
+VERSION = "0.2.0-alpha2"
 MAX_FRAME = 1_000_000
 
 def num(value):
@@ -57,6 +57,16 @@ def distance_bearing(lat1, lon1, lat2, lon2):
     bearing = math.degrees(math.atan2(math.sin(d)*math.cos(b), math.cos(a)*math.sin(b)-math.sin(a)*math.cos(b)*math.cos(d)))%360
     return distance, bearing
 
+def estimate_ground_state(agl, gs):
+    """Conservative indication in feet/knots, not a weight-on-wheels sensor."""
+    if agl is None or not math.isfinite(agl) or agl < 0:
+        return None
+    if agl > 50:
+        return 'airborne'
+    if agl <= 20 and gs is not None and math.isfinite(gs) and 0 <= gs <= 30:
+        return 'ground'
+    return 'low_agl'
+
 def normalize(raw, convention='math', bank_sign=1, pitch_sign=1, *,
               altitude_unit='m', selected_altitude_unit=None, true_heading_convention=None):
     """Only documented flat AeroflyReader fields; absence stays null."""
@@ -72,6 +82,8 @@ def normalize(raw, convention='math', bank_sign=1, pitch_sign=1, *,
     selected_factor = FEET_PER_METRE if (selected_altitude_unit or altitude_unit) == 'm' else 1
     true_h = heading(raw.get('true_heading'), true_heading_convention or convention)
     mag_h = heading(raw.get('magnetic_heading'), convention)
+    agl = converted(raw.get('height'), altitude_factor)
+    gs = converted(raw.get('ground_speed'), KNOTS)
     def flag(k):
         v=raw.get(k)
         return bool(v) if isinstance(v,(bool,int,float)) and v in (0,1) else None
@@ -81,15 +93,18 @@ def normalize(raw, convention='math', bank_sign=1, pitch_sign=1, *,
         pitch=converted(raw.get('pitch'), 180/math.pi*pitch_sign),
         bank=converted(raw.get('bank'), 180/math.pi*bank_sign),
         heading=mag_h, heading_true=true_h, ias=converted(raw.get('indicated_airspeed'),KNOTS),
-        gs=converted(raw.get('ground_speed'),KNOTS), vs=converted(raw.get('vertical_speed'),FPM),
-        altitude=converted(raw.get('altitude'),altitude_factor), agl=converted(raw.get('height'),altitude_factor), mach=num(raw.get('mach_number')),
+        gs=gs, vs=converted(raw.get('vertical_speed'),FPM),
+        altitude=converted(raw.get('altitude'),altitude_factor), agl=agl, mach=num(raw.get('mach_number')),
         ap=flag('autopilot_master'), selected_heading=heading(raw.get('autopilot_heading'),convention),
         selected_altitude=converted(raw.get('autopilot_altitude'),selected_factor),
         nav1=nav_frequency_mhz(raw.get('nav1_frequency')), nav2=nav_frequency_mhz(raw.get('nav2_frequency')),
         course1=heading(raw.get('selected_course_1'),convention),
         course2=heading(raw.get('selected_course_2'),convention),
         nearest=str(raw.get('nearest_airport_id') or '')[:32],
-        on_ground=flag('on_ground'), hz=num(raw.get('update_hz')),
+        # Reader reported on_ground=1 both in flight and on the ground.
+        # Keep the original normalized flag for diagnostic compatibility only.
+        on_ground=flag('on_ground'), ground_state_estimate=estimate_ground_state(agl, gs),
+        hz=num(raw.get('update_hz')),
         # Only Reader's documented fields. Engine flags are not engine-count
         # information, and gear is a global position, not per-leg locks.
         engine_running_1=flag('engine_running_1'),

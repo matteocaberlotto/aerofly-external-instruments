@@ -20,7 +20,7 @@ for(const view of ['all','dual','pfd','nd','map','sys','map-sys','diag']){
    performance:{now:()=>2000},fetch:async()=>({json:async()=>[]}),requestAnimationFrame:cb=>render=cb,
    EventSource:function(){eventSource=this},setInterval:()=>{},console};
  vm.createContext(sandbox);vm.runInContext(script,sandbox);
- eventSource.onmessage({data:JSON.stringify({status:'live',demo:true,detail:'demo',frame:{aircraft:'test',lat:45.5,lon:12.3,heading:44,heading_true:47,track:50,pitch:3,bank:15,ias:220,gs:250,vs:500,altitude:6500,agl:6300,mach:.4,selected_heading:65,selected_altitude:9000,nav1:112.5,course1:40,ap:true,engine_running_1:true,engine_running_2:false,engine_throttle_1:.78,engine_throttle_2:0,throttle:.39,gear:.5,flaps:.25,parking_brake:false,on_ground:false,angle_of_attack:4.2}})});
+ eventSource.onmessage({data:JSON.stringify({status:'live',demo:true,detail:'demo',frame:{aircraft:'test',lat:45.5,lon:12.3,heading:44,heading_true:47,track:50,pitch:3,bank:15,ias:220,gs:250,vs:500,altitude:6500,agl:6300,mach:.4,selected_heading:65,selected_altitude:9000,nav1:112.5,course1:40,ap:true,engine_running_1:true,engine_running_2:false,engine_throttle_1:.78,engine_throttle_2:0,throttle:.39,gear:.5,flaps:.25,parking_brake:false,on_ground:true,ground_state_estimate:'airborne',angle_of_attack:4.2}})});
  render(2000);assert.equal(depth,0);if(view!=='diag')assert(drawCalls>10);assert.equal(element('status').textContent,'● DEMO');
  if(view==='dual'){
   assert(classes.has('dual'));assert(!classes.has('single'));
@@ -36,8 +36,8 @@ for(const view of ['all','dual','pfd','nd','map','sys','map-sys','diag']){
  if(['all','sys','map-sys'].includes(view)){
   assert(drawn.has('sys'));
   const sysLabels=labels.filter(([id])=>id==='sys').map(([,label])=>String(label));
-  for(const label of ['RUNNING','NOT RUNNING','78%','0%','INTERMEDIATE','50%','25%','OFF','AIRBORNE','4.2°','39%'])assert(sysLabels.includes(label),view+': '+label);
-  assert(!sysLabels.includes('LOCKED'));
+  for(const label of ['RUNNING','NOT RUNNING','78%','0%','INTERMEDIATE','50%','25%','OFF','AIRBORNE (EST.)','4.2°','39%'])assert(sysLabels.includes(label),view+': '+label);
+  assert(!sysLabels.includes('LOCKED'));assert(!sysLabels.includes('ON GROUND'));
  }
  if(view==='map-sys'){
   assert(classes.has('map-sys'));assert(!classes.has('single'));
@@ -46,16 +46,21 @@ for(const view of ['all','dual','pfd','nd','map','sys','map-sys','diag']){
  }
  if(view==='sys'){
   assert(classes.has('single'));assert(!drawn.has('map'));
+  for(const [state,label,now] of [['ground','GROUND (EST.)',2040],['low_agl','LOW AGL',2080]]){
+   labels.length=0;
+   eventSource.onmessage({data:JSON.stringify({status:'live',demo:true,frame:{aircraft:'test',on_ground:true,ground_state_estimate:state}})});
+   render(now);assert(labels.some(([id,value])=>id==='sys'&&value===label));
+  }
   // Missing values must not silently become zero, stopped, or gear up.
   labels.length=0;
-  eventSource.onmessage({data:JSON.stringify({status:'live',demo:true,frame:{aircraft:'test'}})});
-  render(2040);
+  eventSource.onmessage({data:JSON.stringify({status:'live',demo:true,frame:{aircraft:'test',on_ground:true}})});
+  render(2120);
   const missing=labels.filter(([id])=>id==='sys').map(([,label])=>String(label));
   assert(missing.includes('NO DATA'));assert(missing.includes('GROUND STATE —'));
   assert(!missing.includes('NOT RUNNING'));assert(!missing.includes('UP'));assert(!missing.includes('0%'));
  }
  labels.length=0;
- eventSource.onerror();render(2080);assert.equal(depth,0);
+ eventSource.onerror();render(2160);assert.equal(depth,0);
  if(['all','sys','map-sys'].includes(view))assert(labels.some(([id,label])=>id==='sys'&&label==='NO LIVE DATA'));
 
  console.log('Frontend smoke:',view,'OK');
