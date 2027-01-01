@@ -1,4 +1,4 @@
-# Aerofly External Instruments — v0.1.0-alpha1
+# Aerofly External Instruments — v0.1.0-alpha2
 
 A lightweight, read-only set of original generic flight instruments for Aerofly FS 4 on Windows. The browser displays an independently drawn PFD, ND and moving map. No cockpit textures are extracted, no commands are sent to the aircraft, and there is no dependency on the PAP3 plugin.
 
@@ -7,7 +7,7 @@ A lightweight, read-only set of original generic flight instruments for Aerofly 
 ## Quick start (Windows)
 
 1. Install Python 3.10+ from <https://www.python.org/downloads/> if it is not already available.
-2. Download the [Aerofly FS4 Bridge repository](https://github.com/jlgabriel/Aerofly-FS4-Bridge) and locate **simplified/bin/AeroflyReader.dll**. The prebuilt Reader is read-only. You do not need to compile anything for this project or install the complete bridge.
+2. Obtain **AeroflyReader.dll v1.1.0**, from the [Aerofly FS4 Bridge repository](https://github.com/jlgabriel/Aerofly-FS4-Bridge) (documented path simplified/bin/AeroflyReader.dll), or from the same author's [AFS4-XCSoar v2.0.0 release](https://github.com/jlgabriel/afs4-xcsoar-integration/releases/tag/2.0.0). The latter was used successfully during live testing. The prebuilt Reader is read-only. You do not need XCSoar, the full Bridge or a DLL rebuild.
 3. Copy the file to:
    `%USERPROFILE%\Documents\Aerofly FS 4\external_dll\AeroflyReader.dll`
    Use your actual Aerofly user directory if Documents has been redirected (e.g. OneDrive).
@@ -57,13 +57,26 @@ This example is illustrative, not an actual navigation fix. Restart to reload. S
 
 ## Live testing and calibration
 
-The protocol adapter supports **AeroflyReader v1.1.0** documented NDJSON telemetry on TCP port 12345. It explicitly rejects an unknown schema rather than displaying incorrectly interpreted data. Its documented units: radians for position and attitude, metres/s for speeds, feet for altitude, MHz for radio frequencies. Missing values are shown as unavailable. No SDK header or binary is included.
+The protocol adapter supports **AeroflyReader v1.1.0** NDJSON telemetry on TCP port 12345. It explicitly rejects an unknown schema rather than displaying incorrectly interpreted data. Missing values are shown as unavailable. No SDK header or binary is included.
 
-Default heading conversion follows the Reader SDK documentation: radians to degrees, wrap to 0–360. A related project describes a mathematical angle convention in Aerofly, so actual heading/course must be checked against the cockpit. If 090° and 000° are swapped or bearings are rotated, try:
+### Changes in alpha2
+
+- **Heading:** Aerofly native angles are mathematical (radians, counter-clockwise from east), so convert to a compass bearing using `(90 - degrees(raw)) % 360`. The user observed 165° in alpha1 while the cockpit indicated 285°; the corrected conversion produces exactly 285°. The same normalization drives the PFD, ND, map, selected heading and courses.
+- **Altitude:** the tested Reader appears to emit native metres rather than feet despite its README. Altitude, height/AGL and AP-selected altitude now default to metres-to-feet conversion. 5,486.4 m corresponds to 18,000 ft, while the reported 5,847 m corresponds to approximately 19,183 ft. The remaining discrepancy must be checked against the actual cockpit altitude versus selected altitude and pressure reference; no arbitrary offset is applied.
+- DEMO generates raw inputs in the appropriate conventions, so display values remain unchanged.
+- The diagnostic export contains the protocol conversion configuration as well as raw and normalized values.
+- No DLL replacement is needed for this update. If updating an existing folder, stop the server and replace only `server.py` and `README.md` for the functional fix (the tests are also updated); preserve downloaded/custom POI data.
+
+The default raw units are metres, metres/s, radians and MHz, with navigation units in the UI. Pitch/bank signs are unchanged from alpha1. To override if a different DLL build already normalizes its values:
 
 ```powershell
-.\start.bat --heading-convention math
+.\start.bat --heading-convention compass
+.\start.bat --altitude-unit ft
+.\start.bat --selected-altitude-unit ft
+.\start.bat --true-heading-convention compass
 ```
+
+The last flag overrides only true heading (map orientation and true geographical angles); the selected-altitude flag overrides only AP target altitude. Do not use any of these flags unless you observe a mismatch with the default.
 
 If roll or pitch moves inversely:
 
@@ -72,7 +85,7 @@ If roll or pitch moves inversely:
 .\start.bat --pitch-sign -1
 ```
 
-These settings are intentionally not guessed. First verify at headings 000/090/180/270, level flight, then roll right/left, pitch up/down, compare altitude/IAS/VS, check selected AP heading/altitude on PAP3 and observe the map during motion. If you use a different bridge version or encounter missing values, open Diagnostics and click **Export JSON** at a known heading. This exports normalized and raw data for the next iteration.
+First verify at headings 000/090/180/270, level flight, then roll right/left, pitch up/down, compare altitude/IAS/VS, check selected AP heading/altitude on PAP3 and observe the map during motion. If you use a different bridge version or encounter missing values, open Diagnostics and click **Export JSON** at a known heading. This exports normalized and raw data for the next iteration.
 
 For a separate tablet over a trusted LAN only:
 ```powershell
@@ -92,7 +105,7 @@ AeroflyReader TCP NDJSON -> Python standard-library receiver -> unit normalizati
 python -m unittest discover -s tests -v
 node tests/test_frontend.js
 ```
-Python tests cover unit conversion, frame fragmentation, schema rejection, stale data and track, POI loading, and synthetic TCP-to-SSE HTTP loopback. Node tests use a DOM/Canvas stand-in to catch rendering execution errors, not pixel or browser compatibility. The actual Windows DLL, full bridge schema, browser layout and PAP3 coexistence require live validation. External tools/SDK references:
+Python tests cover unit conversion, frame fragmentation, schema rejection, stale data and track, POI loading, and synthetic TCP-to-SSE HTTP loopback. Node tests use a DOM/Canvas stand-in to catch rendering execution errors, not pixel or browser compatibility. Alpha1 was confirmed to work on the user’s simulator. Alpha2 adds regression tests for the reported heading mismatch and altitude unit conversion; the live accuracy of altitude, heading and selected targets still requires a repeat check on Aerofly. External tools/SDK references:
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge>
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge/tree/main/simplified>
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge/tree/main/simplified/sdk>

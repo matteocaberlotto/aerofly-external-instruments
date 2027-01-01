@@ -7,30 +7,68 @@ import time
 import unittest
 import urllib.request
 from unittest.mock import patch
-from server import (Store, FrameDecoder, normalize, distance_bearing, reader_loop, AppServer, Handler, load_pois)
+from server import (Store, FrameDecoder, normalize, distance_bearing, reader_loop, AppServer, Handler, load_pois, demo_loop)
 
 def args(**extra):
-    values=dict(heading_convention='compass',bank_sign=1,pitch_sign=1,demo=False,bridge_host='127.0.0.1',bridge_port=12345)
+    values=dict(heading_convention='math',bank_sign=1,pitch_sign=1,altitude_unit='m',selected_altitude_unit=None,true_heading_convention=None,demo=False,bridge_host='127.0.0.1',bridge_port=12345)
     values.update(extra)
     return argparse.Namespace(**values)
 
 def frame(counter=1,**kw):
     d=dict(schema='aerofly-reader-telemetry',data_valid=1,update_counter=counter,latitude=math.radians(45),longitude=math.radians(270),
            pitch=.1,bank=-.2,true_heading=math.pi/2,magnetic_heading=math.pi/2,
-           indicated_airspeed=100,ground_speed=110,vertical_speed=2,altitude=10000,aircraft_name='test')
+           indicated_airspeed=100,ground_speed=110,vertical_speed=2,altitude=3048,aircraft_name='test')
     d.update(kw);return d
 
 class TestServer(unittest.TestCase):
     def test_units(self):
         f=normalize(frame())
         self.assertAlmostEqual(f['lat'],45);self.assertAlmostEqual(f['lon'],-90)
-        self.assertAlmostEqual(f['heading'],90);self.assertAlmostEqual(f['ias'],194.384449,places=5)
+        self.assertAlmostEqual(f['heading'],0);self.assertAlmostEqual(f['ias'],194.384449,places=5)
         self.assertAlmostEqual(f['vs'],393.700787,places=5)
-        self.assertEqual(f['altitude'],10000)
+        self.assertAlmostEqual(f['altitude'],10000)
         self.assertIsNone(f['selected_altitude'])
         self.assertIsNone(f['ap'])
-        self.assertAlmostEqual(normalize(frame(), 'math')['heading'],0)
+        self.assertAlmostEqual(normalize(frame(), 'compass')['heading'],90)
         self.assertGreater(normalize(frame(),bank_sign=-1)['bank'],0)
+    def test_reported_regression(self):
+        # User observed 165 degrees instead of 285 on PFD; the map icon
+        # had the matching 120-degree counter-clockwise apparent error.
+        raw=frame(altitude=5847,height=1500,autopilot_altitude=5486.4,
+                  true_heading=math.radians(165),magnetic_heading=math.radians(165),
+                  autopilot_heading=math.radians(165),selected_course_1=math.radians(165))
+        d=normalize(raw)
+        for k in ('heading','heading_true','selected_heading','course1'):
+            self.assertAlmostEqual(d[k],285)
+        self.assertAlmostEqual(d['altitude'],19183.070866,places=5)
+        self.assertAlmostEqual(d['agl'],4921.2598425,places=5)
+        self.assertAlmostEqual(d['selected_altitude'],18000)
+        # 18,000 actual feet is 5,486.4 m, not 5,847 m.
+        self.assertAlmostEqual(normalize(frame(altitude=5486.4))['altitude'],18000)
+        self.assertAlmostEqual(normalize(raw,altitude_unit='ft')['altitude'],5847)
+        self.assertAlmostEqual(normalize(raw,selected_altitude_unit='ft')['selected_altitude'],5486.4)
+        self.assertAlmostEqual(normalize(raw,true_heading_convention='compass')['heading_true'],165)
+    def test_heading_cardinals(self):
+        for angle,expected in [(0,90),(90,0),(180,270),(270,180),(-90,180),(360,90)]:
+            d=normalize(frame(true_heading=math.radians(angle)))
+            self.assertAlmostEqual(d['heading_true'],expected)
+    def test_demo_normalization(self):
+        for config in (args(), args(heading_convention='compass',altitude_unit='ft'),
+                       args(true_heading_convention='compass',selected_altitude_unit='ft')):
+            store=Store(config)
+            stop=threading.Event()
+            worker=threading.Thread(target=demo_loop,args=(store,stop))
+            worker.start()
+            try:
+                deadline=time.monotonic()+1
+                while store.snapshot()['status']!='live' and time.monotonic()<deadline: time.sleep(.01)
+                data=store.snapshot()
+                self.assertEqual(data['status'],'live')
+                self.assertAlmostEqual(data['frame']['altitude'],6500,delta=5)
+                self.assertAlmostEqual(data['frame']['selected_altitude'],9000)
+                self.assertAlmostEqual(data['frame']['heading_true'],48,delta=.1)
+                self.assertAlmostEqual(data['frame']['heading'],45,delta=.1)
+            finally: stop.set();worker.join(timeout=1)
     def test_reject_unknown_schema(self):
         with self.assertRaises(ValueError):normalize({'schema':'other'})
     def test_decoder(self):

@@ -14,7 +14,9 @@ import csv
 
 ROOT = Path(__file__).resolve().parent
 KNOTS = 3600 / 1852
-FPM = 60 / 0.3048
+FEET_PER_METRE = 1 / 0.3048
+FPM = 60 * FEET_PER_METRE
+VERSION = "0.1.0-alpha2"
 MAX_FRAME = 1_000_000
 
 def num(value):
@@ -40,14 +42,20 @@ def distance_bearing(lat1, lon1, lat2, lon2):
     bearing = math.degrees(math.atan2(math.sin(d)*math.cos(b), math.cos(a)*math.sin(b)-math.sin(a)*math.cos(b)*math.cos(d)))%360
     return distance, bearing
 
-def normalize(raw, convention='compass', bank_sign=1, pitch_sign=1):
+def normalize(raw, convention='math', bank_sign=1, pitch_sign=1, *,
+              altitude_unit='m', selected_altitude_unit=None, true_heading_convention=None):
     """Only documented flat AeroflyReader fields; absence stays null."""
     if raw.get('schema') != 'aerofly-reader-telemetry':
         raise ValueError('Expected aerofly-reader-telemetry (AeroflyReader.dll); received '+str(raw.get('schema','no schema')))
     lat, lon = deg(raw.get('latitude')), deg(raw.get('longitude'))
     if lat is not None and not -90 <= lat <= 90: lat = None
     if lon is not None: lon = (lon+180)%360-180
-    true_h = heading(raw.get('true_heading'), convention)
+    # The Reader's docs say feet and navigation angles; field observations
+    # confirm math angles and suggest native metres for the tested DLL.
+    # All presentation layers consume the same normalized navigation values.
+    altitude_factor = FEET_PER_METRE if altitude_unit == 'm' else 1
+    selected_factor = FEET_PER_METRE if (selected_altitude_unit or altitude_unit) == 'm' else 1
+    true_h = heading(raw.get('true_heading'), true_heading_convention or convention)
     mag_h = heading(raw.get('magnetic_heading'), convention)
     def flag(k):
         v=raw.get(k)
@@ -59,9 +67,9 @@ def normalize(raw, convention='compass', bank_sign=1, pitch_sign=1):
         bank=converted(raw.get('bank'), 180/math.pi*bank_sign),
         heading=mag_h, heading_true=true_h, ias=converted(raw.get('indicated_airspeed'),KNOTS),
         gs=converted(raw.get('ground_speed'),KNOTS), vs=converted(raw.get('vertical_speed'),FPM),
-        altitude=num(raw.get('altitude')), agl=num(raw.get('height')), mach=num(raw.get('mach_number')),
+        altitude=converted(raw.get('altitude'),altitude_factor), agl=converted(raw.get('height'),altitude_factor), mach=num(raw.get('mach_number')),
         ap=flag('autopilot_master'), selected_heading=heading(raw.get('autopilot_heading'),convention),
-        selected_altitude=num(raw.get('autopilot_altitude')),
+        selected_altitude=converted(raw.get('autopilot_altitude'),selected_factor),
         nav1=num(raw.get('nav1_frequency')), nav2=num(raw.get('nav2_frequency')),
         course1=heading(raw.get('selected_course_1'),convention),
         course2=heading(raw.get('selected_course_2'),convention),
@@ -95,7 +103,10 @@ class Store:
             if status!='live':
                 self.anchor=None; self.track=None; self.counter=None; self.track_time=0
     def ingest(self,raw):
-        try: d=normalize(raw,self.args.heading_convention,self.args.bank_sign,self.args.pitch_sign)
+        try: d=normalize(raw,self.args.heading_convention,self.args.bank_sign,self.args.pitch_sign,
+                         altitude_unit=self.args.altitude_unit,
+                         selected_altitude_unit=self.args.selected_altitude_unit,
+                         true_heading_convention=self.args.true_heading_convention)
         except ValueError as ex:
             self.state('schema',str(ex)); return
         now=time.monotonic()
@@ -133,7 +144,10 @@ class Store:
             if status=='live' and (age is None or age>2):
                 status='stale'; detail='No new valid frames'
             return dict(status=status,detail=detail,age=age, demo=self.args.demo,
-                        frame=self.frame, convention=self.args.heading_convention)
+                        frame=self.frame, convention=self.args.heading_convention, version=VERSION,
+                        true_heading_convention=self.args.true_heading_convention or self.args.heading_convention,
+                        altitude_unit=self.args.altitude_unit,
+                        selected_altitude_unit=self.args.selected_altitude_unit or self.args.altitude_unit)
     def diagnostic(self):
         # Snapshot and raw frames copied on the same lock only when requested.
         result=self.snapshot()
@@ -161,15 +175,20 @@ def demo_loop(store,stop):
     while not stop.is_set():
         t=time.monotonic()-start; counter+=1
         # Synthetic data, never mixed with live telemetry.
-        def h(degrees): return math.radians(90-degrees if store.args.heading_convention=='math' else degrees)
+        def h(degrees, convention=None):
+            return math.radians(90-degrees if (convention or store.args.heading_convention)=='math' else degrees)
+        def altitude(feet, unit):
+            return feet / FEET_PER_METRE if unit=='m' else feet
+        alt_unit=store.args.altitude_unit
+        sel_unit=store.args.selected_altitude_unit or alt_unit
         raw=dict(schema='aerofly-reader-telemetry',version='DEMO',data_valid=1,update_counter=counter,update_hz=30,
                  aircraft_name='DEMO • training jet',latitude=math.radians(45.52+t*.00035),
-                 longitude=math.radians(12.32+t*.00055),altitude=6500+280*math.sin(t/12),
-                 height=6300+280*math.sin(t/12),pitch=math.radians(3+2*math.sin(t/5))/store.args.pitch_sign,
-                 bank=math.radians(12*math.sin(t/7))/store.args.bank_sign, true_heading=h(48+3*math.sin(t/8)),
+                 longitude=math.radians(12.32+t*.00055),altitude=altitude(6500+280*math.sin(t/12),alt_unit),
+                 height=altitude(6300+280*math.sin(t/12),alt_unit),pitch=math.radians(3+2*math.sin(t/5))/store.args.pitch_sign,
+                 bank=math.radians(12*math.sin(t/7))/store.args.bank_sign, true_heading=h(48+3*math.sin(t/8),store.args.true_heading_convention),
                  magnetic_heading=h(45+3*math.sin(t/8)),indicated_airspeed=(218+4*math.sin(t/8))/KNOTS,
                  ground_speed=250/KNOTS,vertical_speed=1400*math.cos(t/12)/FPM,mach_number=.39,
-                 autopilot_master=1,autopilot_heading=h(65),autopilot_altitude=9000,
+                 autopilot_master=1,autopilot_heading=h(65),autopilot_altitude=altitude(9000,sel_unit),
                  nav1_frequency=112.5,nav2_frequency=115.8,selected_course_1=h(42),
                  nearest_airport_id='LIPZ',on_ground=0)
         store.ingest(raw); stop.wait(1/30)
@@ -244,7 +263,14 @@ def main():
     parser.add_argument('--port',type=int,default=8090)
     parser.add_argument('--bridge-host',default='127.0.0.1')
     parser.add_argument('--bridge-port',type=int,default=12345)
-    parser.add_argument('--heading-convention',choices=['compass','math'],default='compass')
+    parser.add_argument('--heading-convention',choices=['compass','math'],default='math',
+                        help='Raw angular convention, default: math (CCW from east)')
+    parser.add_argument('--true-heading-convention',choices=['compass','math'],
+                        help='Optional independent true-heading convention; defaults to --heading-convention')
+    parser.add_argument('--altitude-unit',choices=['m','ft'],default='m',
+                        help='Raw altitude and height units, default: metres')
+    parser.add_argument('--selected-altitude-unit',choices=['m','ft'],
+                        help='Optional independent AP selected altitude unit; defaults to --altitude-unit')
     parser.add_argument('--bank-sign',type=int,choices=[-1,1],default=1)
     parser.add_argument('--pitch-sign',type=int,choices=[-1,1],default=1)
     parser.add_argument('--demo',action='store_true')
@@ -255,7 +281,7 @@ def main():
     pois=load_pois(); server.poi_bytes=json.dumps(pois,ensure_ascii=False,separators=(',',':')).encode()
     thread=threading.Thread(target=demo_loop if args.demo else reader_loop,args=(store,stop),daemon=True); thread.start()
     url=f'http://127.0.0.1:{args.port}/'
-    print(f'Aerofly External Instruments | {"DEMO" if args.demo else "LIVE"} | {len(pois)} POIs\n{url}',flush=True)
+    print(f'Aerofly External Instruments {VERSION} | {"DEMO" if args.demo else "LIVE"} | {len(pois)} POIs\n{url}',flush=True)
     if not args.no_browser: threading.Timer(.3,lambda:webbrowser.open(url)).start()
     try: server.serve_forever()
     except KeyboardInterrupt: pass
