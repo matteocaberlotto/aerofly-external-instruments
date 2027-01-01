@@ -1,4 +1,4 @@
-# Aerofly External Instruments — v0.1.0-alpha2
+# Aerofly External Instruments — v0.1.0-alpha3
 
 A lightweight, read-only set of original generic flight instruments for Aerofly FS 4 on Windows. The browser displays an independently drawn PFD, ND and moving map. No cockpit textures are extracted, no commands are sent to the aircraft, and there is no dependency on the PAP3 plugin.
 
@@ -20,10 +20,19 @@ A lightweight, read-only set of original generic flight instruments for Aerofly 
 | View | URL |
 |---|---|
 | All | http://127.0.0.1:8090/?view=all |
+| PFD + ND (one display) | http://127.0.0.1:8090/?view=dual |
 | PFD | http://127.0.0.1:8090/?view=pfd |
 | ND | http://127.0.0.1:8090/?view=nd |
 | Moving map | http://127.0.0.1:8090/?view=map |
 | Diagnostics | http://127.0.0.1:8090/?view=diag |
+
+## Two external monitors
+
+Alpha3 adds a **PFD + ND** view (the new **PFD + ND** navigation button). Open the paired view at <http://127.0.0.1:8090/?view=dual> on one monitor and the separate map view at <http://127.0.0.1:8090/?view=map> on the other. Press F11 or use the fullscreen button in each window.
+
+The paired view uses one compact toolbar, no duplicate panel headers or footer, and a compact 512×560 rendering layout for narrow instrument areas (e.g. 1024×600 overall). The ND range selector remains in the toolbar and the renderers use uniform scaling, not stretched graphics. Other views remain independent.
+
+To update an existing alpha2 installation, stop the server, update `server.py` and the three files in `web/`, and restart `start.bat`. Keep your existing `data/` directory, including downloaded POIs. The Reader DLL and telemetry conversion are unchanged.
 
 ## Test without Aerofly
 
@@ -105,7 +114,7 @@ AeroflyReader TCP NDJSON -> Python standard-library receiver -> unit normalizati
 python -m unittest discover -s tests -v
 node tests/test_frontend.js
 ```
-Python tests cover unit conversion, frame fragmentation, schema rejection, stale data and track, POI loading, and synthetic TCP-to-SSE HTTP loopback. Node tests use a DOM/Canvas stand-in to catch rendering execution errors, not pixel or browser compatibility. Alpha1 was confirmed to work on the user’s simulator. Alpha2 adds regression tests for the reported heading mismatch and altitude unit conversion; the live accuracy of altitude, heading and selected targets still requires a repeat check on Aerofly. External tools/SDK references:
+Python tests cover unit conversion, frame fragmentation, schema rejection, stale data and track, POI loading, and synthetic TCP-to-SSE HTTP loopback. Node tests use a DOM/Canvas stand-in to catch rendering execution errors, not pixel or browser compatibility. Alpha1 was confirmed to work on the user’s simulator. Alpha2 heading and altitude corrections were confirmed on the live simulator. Alpha3 adds the paired view and its range-control/rendering tests; live browser layout at 1024×600 remains to be verified. External tools/SDK references:
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge>
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge/tree/main/simplified>
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge/tree/main/simplified/sdk>

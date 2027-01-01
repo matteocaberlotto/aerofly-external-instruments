@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 KNOTS = 3600 / 1852
 FEET_PER_METRE = 1 / 0.3048
 FPM = 60 * FEET_PER_METRE
-VERSION = "0.1.0-alpha2"
+VERSION = "0.1.0-alpha3"
 MAX_FRAME = 1_000_000
 
 def num(value):

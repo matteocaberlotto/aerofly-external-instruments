@@ -11,11 +11,13 @@
   <div class="brand"><span class="mark">✦</span><strong>EXTERNAL INSTRUMENTS</strong><span id="aircraft">—</span></div>
   <nav aria-label="Instrument views">
     <a href="/?view=all" data-view="all">All</a>
+    <a href="/?view=dual" data-view="dual" title="PFD and ND side by side">PFD + ND</a>
     <a href="/?view=pfd" data-view="pfd">PFD</a>
     <a href="/?view=nd" data-view="nd">ND</a>
     <a href="/?view=map" data-view="map">Map</a>
     <a href="/?view=diag" data-view="diag">Diag</a>
   </nav>
+  <div class="controls dual-controls" aria-label="ND range"><button id="dualNdMinus" title="Increase ND range" aria-label="Increase ND range">−</button><button id="dualNdRange" title="Cycle ND range">40 NM</button><button id="dualNdPlus" title="Decrease ND range" aria-label="Decrease ND range">+</button></div>
   <div class="statusline"><span id="status" role="status">WAITING</span><button id="full" title="Toggle fullscreen">⛶</button></div>
 </header>
 <main id="deck">
