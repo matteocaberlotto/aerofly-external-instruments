@@ -20,8 +20,16 @@ for(const view of ['all','dual','pfd','nd','map','sys','map-sys','diag']){
    performance:{now:()=>2000},fetch:async()=>({json:async()=>[]}),requestAnimationFrame:cb=>render=cb,
    EventSource:function(){eventSource=this},setInterval:()=>{},console};
  vm.createContext(sandbox);vm.runInContext(script,sandbox);
- eventSource.onmessage({data:JSON.stringify({status:'live',demo:true,detail:'demo',frame:{aircraft:'test',lat:45.5,lon:12.3,heading:44,heading_true:47,track:50,pitch:3,bank:15,ias:220,gs:250,vs:500,altitude:6500,agl:6300,mach:.4,selected_heading:65,selected_altitude:9000,nav1:112.5,course1:40,ap:true,engine_running_1:true,engine_running_2:false,engine_throttle_1:.78,engine_throttle_2:0,throttle:.39,gear:.5,flaps:.25,parking_brake:false,on_ground:true,ground_state_estimate:'airborne',angle_of_attack:4.2}})});
+ vm.runInContext(`route={status:'demo',points:[{id:'WPTA',lat:45.45,lon:12.25},{id:'WPTB',lat:45.6,lon:12.4},{id:'WPTC',lat:45.7,lon:12.55}]}`,sandbox);
+ assert.equal(vm.runInContext(`estimateNext({lat:45.5,lon:12.3,gs:250,track_true:40},route.points).id`,sandbox),'WPTB');
+ assert.equal(vm.runInContext(`estimateNext({lat:10,lon:10,gs:250,track_true:40},route.points)`,sandbox),null);
+ eventSource.onmessage({data:JSON.stringify({status:'live',demo:true,detail:'demo',frame:{aircraft:'test',lat:45.5,lon:12.3,heading:44,heading_true:47,track:50,track_true:53,wind_speed:18,wind_from_true:303,wind_from_mag:300,pitch:3,bank:15,ias:220,gs:250,vs:500,altitude:6500,agl:6300,mach:.4,selected_heading:65,selected_altitude:9000,nav1:112.5,course1:40,ap:true,engine_running_1:true,engine_running_2:false,engine_throttle_1:.78,engine_throttle_2:0,throttle:.39,gear:.5,flaps:.25,parking_brake:false,on_ground:true,ground_state_estimate:'airborne',angle_of_attack:4.2}})});
  render(2000);assert.equal(depth,0);if(view!=='diag')assert(drawCalls>10);assert.equal(element('status').textContent,'● DEMO');
+ if(['all','dual','nd'].includes(view)){
+   const ndLabels=labels.filter(([id])=>id==='nd').map(([,label])=>String(label));
+   for(const label of ['WIND MAG','300° / 18 KT','DEMO ROUTE','NEXT EST. WPTB','WPTB'])assert(ndLabels.includes(label),view+': '+label);
+ }
+ if(['all','map','map-sys'].includes(view))assert(element('mapInfo').textContent.includes('DEMO ROUTE'));
  if(view==='dual'){
   assert(classes.has('dual'));assert(!classes.has('single'));
   assert(drawn.has('pfd'));assert(drawn.has('nd'));assert(!drawn.has('map'));assert(!drawn.has('sys'));
@@ -58,6 +66,16 @@ for(const view of ['all','dual','pfd','nd','map','sys','map-sys','diag']){
   const missing=labels.filter(([id])=>id==='sys').map(([,label])=>String(label));
   assert(missing.includes('NO DATA'));assert(missing.includes('GROUND STATE —'));
   assert(!missing.includes('NOT RUNNING'));assert(!missing.includes('UP'));assert(!missing.includes('0%'));
+ }
+ if(view==='nd'){
+  // Do not leak a stale synthetic route after a live server restart;
+  // no wind must render as unavailable rather than calm.
+  labels.length=0;
+  eventSource.onmessage({data:JSON.stringify({status:'live',demo:false,frame:{aircraft:'test',lat:45.5,lon:12.3,heading:44,heading_true:47,gs:250}})});
+  render(2120);
+  const values=labels.filter(([id])=>id==='nd').map(([,label])=>String(label));
+  assert(values.includes('— KT'));assert(values.includes('ROUTE —'));
+  assert(!values.includes('CALM'));assert(!values.includes('WPTB'));
  }
  labels.length=0;
  eventSource.onerror();render(2160);assert.equal(depth,0);

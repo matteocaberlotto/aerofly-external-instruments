@@ -7,6 +7,7 @@ import time
 import unittest
 import urllib.request
 from unittest.mock import patch
+from navigation import RouteFile
 from server import (Store, FrameDecoder, normalize, distance_bearing, reader_loop, AppServer, Handler, load_pois, demo_loop)
 
 def args(**extra):
@@ -136,6 +137,8 @@ class TestServer(unittest.TestCase):
                 self.assertAlmostEqual(data['frame']['engine_throttle_1'],.72,delta=.01)
                 self.assertEqual(data['frame']['gear'],0)
                 self.assertEqual(data['frame']['ground_state_estimate'],'airborne')
+                self.assertEqual(data['frame']['wind_source'],'demo')
+                self.assertAlmostEqual(data['frame']['wind_from_mag'],297,delta=.1)
                 self.assertEqual(data['frame']['flaps'],.25)
                 self.assertAlmostEqual(data['frame']['angle_of_attack'],4.2,delta=.1)
             finally: stop.set();worker.join(timeout=1)
@@ -157,6 +160,30 @@ class TestServer(unittest.TestCase):
             store.ingest(frame(2,longitude=math.radians(270.002)))
             self.assertEqual(store.snapshot()['status'],'stale')
             store.ingest(frame(3,data_valid=0));self.assertEqual(store.snapshot()['status'],'waiting')
+    def test_track_smoothing_and_wind_display(self):
+        store=Store(args())
+        with patch('server.time.monotonic',return_value=100):
+            store.ingest(frame(latitude=0,longitude=0,true_heading=math.radians(60),magnetic_heading=math.radians(65)),
+                         wind={'wind_speed':20,'wind_from_true':270},wind_status='shared_memory')
+            self.assertEqual(store.frame['wind_from_mag'],265)
+            self.assertEqual(store.frame['wind_speed'],20)
+        with patch('server.time.monotonic',return_value=100.3):
+            store.ingest(frame(2,latitude=math.radians(.001),longitude=0))
+            self.assertIsNone(store.frame['track'])
+        with patch('server.time.monotonic',return_value=101):
+            store.ingest(frame(3,latitude=math.radians(.002),longitude=0))
+            self.assertAlmostEqual(store.frame['track'],0)
+            self.assertIsNone(store.frame['wind_speed'])
+        with patch('server.time.monotonic',return_value=102):
+            store.ingest(frame(4,latitude=math.radians(.004),longitude=math.radians(.001)))
+            self.assertGreater(store.frame['track'],0)
+            self.assertLess(store.frame['track'],20)  # raw bearing ~=27°
+        with patch('server.time.monotonic',return_value=103):
+            store.ingest(frame(5,latitude=math.radians(.004),longitude=math.radians(.001),ground_speed=0))
+            self.assertIsNone(store.frame['track'])
+        with patch('server.time.monotonic',return_value=106):
+            store.ingest(frame(6,latitude=math.radians(.005),longitude=math.radians(.002)))
+            self.assertIsNone(store.frame['track'])
     def test_dateline(self):
         dist,heading=distance_bearing(0,179.9,0,-179.9)
         self.assertAlmostEqual(dist,12,delta=.1);self.assertAlmostEqual(heading,90)
@@ -175,7 +202,7 @@ class TestServer(unittest.TestCase):
                 while store.snapshot()['status']!='live' and time.monotonic()<deadline: time.sleep(.02)
                 self.assertEqual(store.snapshot()['status'],'live')
                 api=AppServer(('127.0.0.1',0),Handler)
-                api.store=store;api.stop=stop;api.poi_bytes=b'[]'
+                api.store=store;api.stop=stop;api.poi_bytes=b'[]';api.route=RouteFile(demo=True)
                 runner=threading.Thread(target=api.serve_forever,daemon=True);runner.start()
                 url=f'http://127.0.0.1:{api.server_port}'
                 try:
@@ -189,7 +216,12 @@ class TestServer(unittest.TestCase):
                     with urllib.request.urlopen(url+'/?view=sys') as r:
                         self.assertIn(b'Systems display',r.read())
                     with urllib.request.urlopen(url+'/api/events') as r: self.assertEqual(json.loads(r.readline()[6:])['status'],'live')
-                    with urllib.request.urlopen(url+'/api/snapshot.json') as r: self.assertEqual(json.load(r)['raw']['schema'],'aerofly-reader-telemetry')
+                    with urllib.request.urlopen(url+'/api/route') as r:
+                        plan=json.load(r);self.assertEqual(plan['status'],'demo');self.assertEqual(len(plan['points']),4)
+                    with urllib.request.urlopen(url+'/api/snapshot.json') as r:
+                        diagnostic=json.load(r)
+                        self.assertEqual(diagnostic['raw']['schema'],'aerofly-reader-telemetry')
+                        self.assertEqual(diagnostic['route']['status'],'demo')
                 finally:
                     stop.set();api.shutdown();api.server_close()
             worker.join(timeout=2)

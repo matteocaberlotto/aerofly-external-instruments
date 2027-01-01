@@ -47,6 +47,80 @@ function nearby(lat,lon,maxNM=500){
  return allPOIs.filter(p=>Math.abs(p.lat-lat)<=dlat&&Math.abs(diff(p.lon,lon))<=dlon).map(p=>{const [dist,brg]=bearing(lat,lon,p.lat,p.lon);return {...p,dist,brg}}).filter(p=>p.dist<=maxNM).sort((a,b)=>a.dist-b.dist).slice(0,800);
 }
 fetch('/api/pois').then(r=>r.json()).then(p=>{allPOIs=p;lastNear=0}).catch(()=>{});
+// Saved Navigation-menu plan, explicitly distinct from active FMC legs.
+let route={status:'waiting',points:[]};
+async function refreshRoute(){
+ try{
+  const result=await (await fetch('/api/route')).json();
+  if(!result||!Array.isArray(result.points))throw Error('Invalid route response');
+  route={...result,points:result.points.filter(p=>p&&typeof p.id==='string'&&validPosition(p)&&Math.abs(p.lat)<=90&&Math.abs(p.lon)<=180).slice(0,500)};
+ }catch{route={status:'unavailable',points:[]}}
+}
+if(['all','dual','nd','map','map-sys'].includes(view)){refreshRoute();setInterval(refreshRoute,3000)}
+function activeRoutePoints(){
+ // A server restart may switch demo/live mode before the next route poll.
+ // Never display the other mode's route even during that short interval.
+ return (packet.demo===true&&route.status==='demo')||(packet.demo===false&&route.status==='saved')?route.points:[];
+}
+function routeLabel(){
+ if(route.status==='demo'&&packet.demo!==true||route.status==='saved'&&packet.demo!==false)return 'ROUTE —';
+ if(route.status==='demo')return 'DEMO ROUTE';
+ if(route.status==='saved')return 'SAVED ROUTE';
+ if(route.status==='no_route')return 'NO SAVED ROUTE';
+ if(route.status==='disabled')return 'ROUTE OFF';
+ return 'ROUTE —';
+}
+function estimateNext(d,points=activeRoutePoints()){
+ if(!validPosition(d)||points.length<2)return null;
+ // Local aircraft-centred coordinates, distances in NM. Pick the nearest
+ // compatible saved leg, never claim knowledge of the actual FMC active leg.
+ const positions=points.map(p=>{const [dist,brg]=bearing(d.lat,d.lon,p.lat,p.lon);return {dist,brg,x:dist*Math.sin(brg*R),y:dist*Math.cos(brg*R)}});
+ let best=null;
+ for(let i=0;i<positions.length-1;i++){
+  const a=positions[i],b=positions[i+1],dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;
+  if(len2<.0001)continue;
+  const t=-(a.x*dx+a.y*dy)/len2;
+  if(t>1.02||t<-.25)continue;
+  const localCourse=wrap(Math.atan2(dx,dy)/R);
+  if(finite(d.track_true)&&finite(d.gs)&&d.gs>30&&Math.abs(diff(localCourse,d.track_true))>100)continue;
+  const p=clamp(t,0,1),dist=Math.hypot(a.x+p*dx,a.y+p*dy);
+  if(dist>15)continue;
+  if(!best||dist<best.score-.05||(Math.abs(dist-best.score)<=.05&&i>best.i))best={score:dist,i};
+ }
+ if(!best)return null;
+ let index=best.i+1;
+ if(positions[index].dist<.4){if(index+1>=points.length)return null;index++}
+ const p=positions[index],minutes=finite(d.gs)&&d.gs>10&&(!finite(d.track_true)||Math.abs(diff(p.brg,d.track_true))<90)?p.dist/d.gs*60:null;
+ return {index,id:points[index].id,dist:p.dist,minutes};
+}
+function etaText(minutes){
+ if(!finite(minutes))return 'ETE —';
+ if(minutes>=600)return 'ETE >10h';
+ const n=Math.max(0,Math.round(minutes));
+ return 'ETE '+(n>=60?Math.floor(n/60)+'h '+String(n%60).padStart(2,'0')+'m':n+'m');
+}
+function routePoint(c,p,x,y,selected,label=true){
+ const r=selected?7:5;
+ polygon(c,[[x,y-r],[x+r,y],[x,y+r],[x-r,y]],'#09121c',MAG,selected?2.2:1.5);
+ if(!label)return;
+ // Outline label makes names readable over both map tiles and dark ND.
+ c.font='650 11px "Segoe UI",system-ui,sans-serif';c.textAlign='left';c.textBaseline='middle';
+ c.lineWidth=3;c.strokeStyle='#07101a';c.strokeText(p.id.slice(0,14),x+8,y-9);
+ text(c,p.id.slice(0,14),x+8,y-9,11,MAG,'left',650);
+}
+function windIndicator(c,d,x,y){
+ const mag=finite(d.wind_from_mag),direction=mag?d.wind_from_mag:d.wind_from_true;
+ text(c,mag?'WIND MAG':'WIND TRUE',x,y,10,MUTED,'left',650);
+ if(!finite(d.wind_speed)){text(c,'— KT',x,y+17,15,MUTED,'left',650);return}
+ const calm=d.wind_speed<.2;
+ text(c,calm?'CALM':hdg(direction)+'° / '+Math.round(d.wind_speed)+' KT',x,y+17,15,CYAN,'left',650);
+ // Direction is meteorological FROM; arrow points where air is moving TO.
+ const angle=mag&&finite(d.heading)?d.wind_from_mag-d.heading:finite(d.wind_from_true)&&finite(d.heading_true)?d.wind_from_true-d.heading_true:null;
+ if(!calm&&finite(angle)){
+  c.save();c.translate(x+129,y+14);c.rotate((angle+180)*R);
+  line(c,0,13,0,-12,CYAN,1.8);polygon(c,[[0,-15],[-5,-6],[5,-6]],CYAN);c.restore();
+ }
+}
 const events=new EventSource('/api/events');
 events.onmessage=e=>{
  try{
@@ -192,11 +266,18 @@ function nd(){
  const d=packet.frame,range=ranges[rIndex],compact=useCompact(w,h),bw=compact?512:700,bh=compact?560:500;
  fit(c,w,h,bw,bh);
  rect(c,0,0,bw,bh,'#050a0f');
- const cx=bw/2,cy=compact?282:251,r=185;
+ const cx=bw/2,cy=compact?282:251,r=compact?185:155;
  const left=compact?10:22,right=bw-left;
  text(c,'GS',left,21,11,MUTED,'left');text(c,fmt(d.gs)+' KT',left,42,19,WHITE,'left',650);
  text(c,'HDG MAG',cx,17,11,MUTED);readout(c,cx-47,29,94,34,hdg(d.heading),CYAN);
  text(c,'TRK',right,21,11,MUTED,'right');text(c,hdg(d.track)+'°',right,42,19,GREEN,'right',650);
+ windIndicator(c,d,left,63);
+ const routePoints=activeRoutePoints(),next=estimateNext(d,routePoints);
+ text(c,routeLabel(),right,63,10,routePoints.length?MAG:MUTED,'right',650);
+ if(next){
+  text(c,'NEXT EST. '+next.id.slice(0,10),right,79,12,MAG,'right',700);
+  text(c,next.dist.toFixed(1)+' NM  '+etaText(next.minutes),right,95,11,WHITE,'right');
+ }else if(routePoints.length){text(c,routePoints.length+' WPTS',right,79,12,MAG,'right')}
  if(!finite(d.heading)){text(c,'HEADING UNAVAILABLE',cx,cy,20,AMBER);return}
  // Range circles and compass ring.
  c.save();c.translate(cx,cy);
@@ -226,6 +307,22 @@ function nd(){
     const label=rr>20&&!occupied.some(q=>Math.abs(q[0]-px)<50&&Math.abs(q[1]-py)<19);
     pointSymbol(c,p,px,py,p.kind.includes('airport')?CYAN:'#c4b8ff',label);
     if(label)occupied.push([px,py]);count++;
+   }
+   if(routePoints.length){
+    const pts=routePoints.map(p=>{const [dist,brg]=bearing(d.lat,d.lon,p.lat,p.lon),a=diff(brg,d.heading_true)*R,rr=dist/range*r;return {p,dist,x:Math.sin(a)*rr,y:-Math.cos(a)*rr}});
+    c.save();c.beginPath();c.arc(0,0,r-1,0,TAU);c.clip();c.beginPath();
+    for(let i=0;i<pts.length;i++){const p=pts[i];if(i===0)c.moveTo(p.x,p.y);else c.lineTo(p.x,p.y)}
+    c.strokeStyle=MAG;c.lineWidth=1.8;c.stroke();
+    const labels=[];
+    // Keep labels clear of ownship and each other; prioritize the estimated next fix.
+    const order=[...(next?[next.index]:[]),...pts.map((_,i)=>i).filter(i=>i!==next?.index)];
+    for(const i of order){
+     const p=pts[i],rr=Math.hypot(p.x,p.y);
+     if(p.dist>range||rr<16)continue;
+     const show=rr>(next?.index===i?20:29)&&!labels.some(q=>Math.abs(q.x-p.x)<64&&Math.abs(q.y-p.y)<17);
+     routePoint(c,p.p,p.x,p.y,next?.index===i,show);if(show)labels.push(p);
+    }
+    c.restore();
    }
  }
  aircraftSymbol(c,0,0,0,WHITE,1.05);c.restore();
@@ -397,6 +494,25 @@ function movingMap(){
  }
  // Trail is deliberately based on sampled actual/synthetic GPS positions.
  c.beginPath();let prev=null;for(const p of trackHistory){const [x,y]=xy(p[0],p[1]);if(!prev||Math.abs(x-prev[0])>w*1.5)c.moveTo(x,y);else c.lineTo(x,y);prev=[x,y]}c.strokeStyle='#f6d46e';c.lineWidth=2;c.stroke();
+ const routePoints=activeRoutePoints();
+ if(routePoints.length){
+  const next=isLive()?estimateNext(d,routePoints):null;
+  c.beginPath();let last=null;
+  for(const p of routePoints){
+   const q=xy(p.lat,p.lon);
+   if(!last||Math.abs(q[0]-last[0])>128*2**zoom)c.moveTo(q[0],q[1]);else c.lineTo(q[0],q[1]);
+   last=q;
+  }
+  c.strokeStyle=MAG;c.lineWidth=2.2;c.stroke();
+  const aircraftXY=validPosition(d)?xy(d.lat,d.lon):null,labels=[];
+  const order=[...(next?[next.index]:[]),...routePoints.map((_,i)=>i).filter(i=>i!==next?.index)];
+  for(const i of order){
+   const p=routePoints[i],[x,y]=xy(p.lat,p.lon);
+   if(x<=8||x>=w-12||y<=10||y>=h-15)continue;
+   const show=(!aircraftXY||Math.hypot(x-aircraftXY[0],y-aircraftXY[1])>27)&&!labels.some(q=>Math.abs(q[0]-x)<64&&Math.abs(q[1]-y)<17);
+   routePoint(c,p,x,y,next?.index===i,show);if(show)labels.push([x,y]);
+  }
+ }
  if(validPosition(d)){
   const [x,y]=xy(d.lat,d.lon);
   if(finite(d.heading_true))aircraftSymbol(c,x,y,d.heading_true,isLive()?WHITE:AMBER,1);
@@ -408,10 +524,10 @@ function movingMap(){
  const length=distance/nmPerPixel;line(c,12,h-21,12+length,h-21,WHITE,2);line(c,12,h-25,12,h-17,WHITE);line(c,12+length,h-25,12+length,h-17,WHITE);
  text(c,Number(distance.toPrecision(2))+' NM',12+length/2,h-32,11,WHITE);
  if(!isLive()){roundRect(c,w/2-85,h/2-15,170,30,4,'#10151de8',AMBER);text(c,'POSITION STALE',w/2,h/2,13,AMBER,'center',700)}
- $('mapInfo').textContent=(follow?'FOLLOW':'PAN')+'  ·  '+(validPosition(d)?d.lat.toFixed(4)+'°, '+d.lon.toFixed(4)+'°':'—')+'  ·  '+(d.nearest?'NEAR '+d.nearest+'  ·  ':'')+shown+' POIs'+(!basemap?'  ·  schematic':'');
+ $('mapInfo').textContent=(follow?'FOLLOW':'PAN')+'  ·  '+(validPosition(d)?d.lat.toFixed(4)+'°, '+d.lon.toFixed(4)+'°':'—')+'  ·  '+(d.nearest?'NEAR '+d.nearest+'  ·  ':'')+shown+' POIs'+(routePoints.length?'  ·  '+routeLabel():'')+(!basemap?'  ·  schematic':'');
 }
 if(view==='diag'){
- async function diagnostic(){try{const r=await fetch('/api/diagnostic');const data=await r.json();$('diagStatus').textContent=data.status.toUpperCase()+' — '+data.detail+(data.demo?' (synthetic demo)':'');$('norm').textContent=JSON.stringify(data.frame,null,2);$('raw').textContent=JSON.stringify(data.raw,null,2)}catch{$('diagStatus').textContent='Server disconnected'}}
+ async function diagnostic(){try{const r=await fetch('/api/diagnostic');const data=await r.json();$('diagStatus').textContent=data.status.toUpperCase()+' — '+data.detail+(data.demo?' (synthetic demo)':'');$('norm').textContent=JSON.stringify({...data.frame,saved_route:data.route},null,2);$('raw').textContent=JSON.stringify(data.raw,null,2)}catch{$('diagStatus').textContent='Server disconnected'}}
  diagnostic();setInterval(diagnostic,750);
 }
 let tick=0;

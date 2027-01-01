@@ -11,12 +11,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 import csv
+from navigation import SharedWind, RouteFile, smooth_bearing
 
 ROOT = Path(__file__).resolve().parent
 KNOTS = 3600 / 1852
 FEET_PER_METRE = 1 / 0.3048
 FPM = 60 * FEET_PER_METRE
-VERSION = "0.2.0-alpha2"
+VERSION = "0.3.0-alpha1"
 MAX_FRAME = 1_000_000
 
 def num(value):
@@ -143,7 +144,7 @@ class Store:
             self.status=status; self.detail=detail
             if status!='live':
                 self.anchor=None; self.track=None; self.counter=None; self.track_time=0
-    def ingest(self,raw):
+    def ingest(self,raw,wind=None,wind_status="unavailable"):
         try: d=normalize(raw,self.args.heading_convention,self.args.bank_sign,self.args.pitch_sign,
                          altitude_unit=self.args.altitude_unit,
                          selected_altitude_unit=self.args.selected_altitude_unit,
@@ -159,23 +160,31 @@ class Store:
             counter=raw.get('update_counter')
             if counter is not None and counter==self.counter and d['aircraft']==self.aircraft: return
             self.counter=counter
-            if self.aircraft!=d['aircraft']:
+            if self.aircraft!=d['aircraft'] or (self.last and now-self.last>2):
                 self.anchor=None; self.track=None; self.track_time=0
             self.aircraft=d['aircraft']
-            if d['lat'] is not None and d['lon'] is not None:
-                if self.anchor is None: self.anchor=(d['lat'],d['lon'],now)
-                else:
-                    la,lo,t=self.anchor
-                    dist,brg=distance_bearing(la,lo,d['lat'],d['lon'])
-                    if dist > 2 and now-t<2:
-                        self.track=None; self.track_time=0; self.anchor=(d['lat'],d['lon'],now)
-                    elif dist >= .008 and now-t >= .2:
-                        self.track=brg; self.track_time=now; self.anchor=(d['lat'],d['lon'],now)
-                    elif now-t>4:
-                        self.track=None; self.anchor=(d['lat'],d['lon'],now)
-            if (d['gs'] or 0)<2 or now-self.track_time>5: self.track=None
+            if (d['gs'] or 0)<2 or d['lat'] is None or d['lon'] is None:
+                self.anchor=None; self.track=None; self.track_time=0
+            elif self.anchor is None:
+                self.anchor=(d['lat'],d['lon'],now)
+            else:
+                la,lo,t=self.anchor
+                dist,brg=distance_bearing(la,lo,d['lat'],d['lon'])
+                elapsed=now-t
+                if dist > 2 and elapsed<4:
+                    self.track=None; self.track_time=0; self.anchor=(d['lat'],d['lon'],now)
+                elif elapsed>=1 and dist>=.008:
+                    self.track=smooth_bearing(self.track,brg,now-self.track_time)
+                    self.track_time=now; self.anchor=(d['lat'],d['lon'],now)
+                elif elapsed>5:
+                    self.track=None; self.track_time=0; self.anchor=(d['lat'],d['lon'],now)
+            if now-self.track_time>5: self.track=None
             d['track_true']=self.track
             d['track']=None if self.track is None or d['heading'] is None or d['heading_true'] is None else (self.track+d['heading']-d['heading_true'])%360
+            d['wind_speed']=wind.get('wind_speed') if wind else None
+            d['wind_from_true']=wind.get('wind_from_true') if wind else None
+            d['wind_from_mag']=None if d['wind_from_true'] is None or d['heading'] is None or d['heading_true'] is None else (d['wind_from_true']+d['heading']-d['heading_true'])%360
+            d['wind_source']=wind_status
             self.frame=d; self.last=now; self.status='live'; self.detail='AeroflyReader TCP'
     def snapshot(self):
         with self.lock:
@@ -197,19 +206,26 @@ class Store:
 
 def reader_loop(store,stop):
     args=store.args
-    while not stop.is_set():
-        try:
-            store.state('waiting',f'Connecting to {args.bridge_host}:{args.bridge_port}')
-            with socket.create_connection((args.bridge_host,args.bridge_port),timeout=3) as sock:
-                sock.settimeout(3)
-                decoder=FrameDecoder()
-                store.state('waiting','TCP connected; waiting for telemetry')
-                while not stop.is_set():
-                    chunk=sock.recv(65536)
-                    if not chunk: raise ConnectionError('Bridge disconnected')
-                    for raw in decoder.feed(chunk): store.ingest(raw)
-        except (OSError,ValueError) as ex: store.state('offline',str(ex))
-        stop.wait(1.0)
+    local=args.bridge_host in ('127.0.0.1','localhost','::1')
+    wind_reader=SharedWind(enabled=local and not getattr(args,'no_wind',False))
+    try:
+        while not stop.is_set():
+            try:
+                store.state('waiting',f'Connecting to {args.bridge_host}:{args.bridge_port}')
+                with socket.create_connection((args.bridge_host,args.bridge_port),timeout=3) as sock:
+                    sock.settimeout(3)
+                    decoder=FrameDecoder()
+                    store.state('waiting','TCP connected; waiting for telemetry')
+                    while not stop.is_set():
+                        chunk=sock.recv(65536)
+                        if not chunk: raise ConnectionError('Bridge disconnected')
+                        for raw in decoder.feed(chunk):
+                            wind=wind_reader.read(raw) if raw.get('data_valid') in (True,1) and raw.get('schema')=='aerofly-reader-telemetry' else None
+                            store.ingest(raw,wind=wind,wind_status=wind_reader.reason)
+            except (OSError,ValueError) as ex: store.state('offline',str(ex))
+            finally: wind_reader.close()
+            stop.wait(1.0)
+    finally: wind_reader.close()
 
 def demo_loop(store,stop):
     start=time.monotonic(); counter=0
@@ -236,7 +252,7 @@ def demo_loop(store,stop):
                  engine_throttle_1=.72+.08*math.sin(t/6),engine_throttle_2=.71+.08*math.sin(t/6),
                  throttle=.715+.08*math.sin(t/6),gear=0,flaps=.25,parking_brake=0,
                  angle_of_attack=math.radians(4.2+.8*math.sin(t/5)))
-        store.ingest(raw); stop.wait(1/30)
+        store.ingest(raw,wind=dict(wind_speed=18+2*math.sin(t/15),wind_from_true=300),wind_status="demo"); stop.wait(1/30)
 
 def load_pois():
     points=[]
@@ -279,10 +295,12 @@ class Handler(BaseHTTPRequestHandler):
         path=urlparse(self.path).path
         if path=='/api/state':
             return self.json(self.server.store.snapshot())
-        if path=='/api/diagnostic':
-            return self.json(self.server.store.diagnostic())
-        if path=='/api/snapshot.json':
-            return self.json(self.server.store.diagnostic(),{'Content-Disposition':'attachment; filename="aerofly-telemetry.json"'})
+        if path in ('/api/diagnostic','/api/snapshot.json'):
+            result=self.server.store.diagnostic()
+            if hasattr(self.server,'route'): result['route']=self.server.route.snapshot()
+            return self.json(result,{'Content-Disposition':'attachment; filename="aerofly-telemetry.json"'} if path=='/api/snapshot.json' else None)
+        if path=='/api/route':
+            return self.json(self.server.route.snapshot() if hasattr(self.server,'route') else {'status':'disabled','points':[]})
         if path=='/api/pois':
             return self.reply(self.server.poi_bytes)
         if path=='/api/events':
@@ -318,11 +336,15 @@ def main():
                         help='Optional independent AP selected altitude unit; defaults to --altitude-unit')
     parser.add_argument('--bank-sign',type=int,choices=[-1,1],default=1)
     parser.add_argument('--pitch-sign',type=int,choices=[-1,1],default=1)
+    parser.add_argument('--route-file',type=Path,help='Read-only path to Aerofly FS 4 main.mcf (default: Windows Documents)')
+    parser.add_argument('--no-route',action='store_true',help='Disable saved-flight-plan overlay')
+    parser.add_argument('--no-wind',action='store_true',help='Disable supplemental shared-memory wind reader')
     parser.add_argument('--demo',action='store_true')
     parser.add_argument('--no-browser',action='store_true')
     args=parser.parse_args()
     store=Store(args); stop=threading.Event()
     server=AppServer((args.host,args.port),Handler); server.store=store; server.stop=stop
+    server.route=RouteFile(args.route_file,demo=args.demo,disabled=args.no_route or (not args.demo and not args.route_file and args.bridge_host not in ('127.0.0.1','localhost','::1')))
     pois=load_pois(); server.poi_bytes=json.dumps(pois,ensure_ascii=False,separators=(',',':')).encode()
     thread=threading.Thread(target=demo_loop if args.demo else reader_loop,args=(store,stop),daemon=True); thread.start()
     url=f'http://127.0.0.1:{args.port}/'

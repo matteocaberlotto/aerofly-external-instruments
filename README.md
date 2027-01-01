@@ -1,4 +1,4 @@
-# Aerofly External Instruments — v0.2.0-alpha2
+# Aerofly External Instruments — v0.3.0-alpha1
 
 A lightweight, read-only set of original generic flight instruments for Aerofly FS 4 on Windows. The browser displays an independently drawn PFD, ND, moving map and Systems Display (SYS). No cockpit textures are extracted, no commands are sent to the aircraft, and there is no dependency on the PAP3 plugin.
 
@@ -48,13 +48,52 @@ Double-click **demo.bat**. Every view is marked DEMO and uses explicit synthetic
 ## Instruments
 
 - **PFD:** live horizon, pitch ladder, bank scale, IAS tape, altitude tape (MSL), vertical-speed indication, magnetic-heading tape, selected heading and altitude, Mach, GS and AGL. AP status indicates only the actual AP master flag, not mode annunciation. Speed-limit stripes appear when valid VS0/VNE data exist.
-- **ND:** magnetic heading-up compass rose, selected heading bug, derived ground track, range rings (5–320 NM), nearby airports and radio aids from the POI database, NAV radio frequencies and selected courses. Station symbols are geographic points, not indications of radio reception.
-- **Map:** North-up with follow, drag to pan, zoom, true heading aircraft marker, actual position history and POIs. The schematic gridded map works offline; optionally enable **Basemap** for network tiles (OpenStreetMap, best effort, usage policy applies). No tile prefetch or bulk caching. Only visible tiles are requested. Tile rendering has not been tested against the live provider.
+- **ND:** magnetic heading-up compass rose, selected heading bug, smoothed ground track, wind direction/speed when the optional shared-memory source is available, saved route and waypoint symbols, estimated next waypoint/distance/ETE, range rings (5–320 NM), nearby airports and radio aids from the POI database, NAV radio frequencies and selected courses. Station symbols are geographic points, not indications of radio reception.
+- **Map:** North-up with follow, drag to pan, zoom, true heading aircraft marker, actual position history, POIs and magenta saved-route overlay. The schematic gridded map works offline; optionally enable **Basemap** for network tiles (OpenStreetMap, best effort, usage policy applies). No tile prefetch or bulk caching. Only visible tiles are requested. Tile rendering has not been tested against the live provider.
 - **SYS:** original, aircraft-independent engine and configuration display. Shows two reported engine channels (running status and throttle-lever position), overall throttle, global gear position, flap extension, parking brake, estimated ground/airborne state and angle of attack. See the table below for the data mapping and limitations.
-- The app never presents invented ILS deviations, Flight Director bars, FMA modes, barometer settings, or FMC routes. These are currently unavailable/unverified using the Reader schema. Selected NAV course is not a CDI reading; the ND is not a replica of the onboard FMS.
-- Track is estimated from successive position samples, invalidated at very low speed, on telemetry breaks or large jumps. It is not instantaneous simulator track.
+- The app never presents invented ILS deviations, Flight Director bars, FMA modes, barometer settings, or active FMC routes. These are currently unavailable/unverified using the Reader schema. Selected NAV course is not a CDI reading; the saved flight plan is not a replica of the active onboard FMS.
+- The green dashed line and arrow are TRK (ground track), estimated from successive position samples at least one second apart and circularly smoothed with a 1.5 s time constant. It is invalidated at very low speeds, telemetry breaks and large jumps; it is not instantaneous simulator track. The cyan readout is HDG (aircraft heading); the magenta bug is selected heading.
 - When data goes stale/disconnects, PFD, ND and SYS are replaced by explicit warning screens, while the map flags the last position as stale.
 - ND range and map zoom/basemap preference persist locally in the browser.
+
+## Navigation upgrade (v0.3.0-alpha1)
+
+**Updating v0.2.0-alpha2:** extract the new archive and replace `server.py`, **add `navigation.py` next to it**, and replace `web/app.js`. Restart the server and reload the browser windows. Keep the existing DLL, launch scripts and downloaded/custom POI data. The tests and README can also be updated.
+
+### Wind
+
+The existing TCP telemetry remains the source of all existing primary flight and systems indications. The Reader's TCP documentation does not list a wind field, but AeroflyReader v1.1.0 also exposes an ECEF wind vector through the named Windows shared-memory mapping `AeroflyReaderData`. The app opens the existing mapping using read-only Win32 APIs; it never creates, modifies or writes to it. The supplemental measurement is accepted only with the reported v1.1.0 TCP version, valid mapping header/counter and matching position/altitude. Non-Windows or remote TCP sessions, unavailable/incompatible/stale shared memory and invalid vectors all yield an unavailable wind indication; existing instruments remain operational.
+
+The horizontal wind vector is projected into the local north/east frame using the convention documented in the XCSoar integration (the vector denotes wind FROM). Wind speed is in knots; the numeric direction is magnetic if both headings are available, otherwise true. The cyan arrow points **toward** the direction the air moves, relative to aircraft heading. Calm is displayed only for a valid near-zero measurement.
+
+The shared-memory integration is experimental on Windows until tested on the actual simulator. Set a known wind in Aerofly and compare the direction and speed. Diagnostics exposes `wind_source`, `wind_speed`, `wind_from_true` and `wind_from_mag`. If it fails, run with `--no-wind` to disable the supplementary reader; it is not required for TCP.
+
+### Saved flight plan
+
+The local navigation overlay polls the route subtree in the simulator's saved `main.mcf` in read-only mode. On Windows it resolves the Documents known folder (including common OneDrive redirection), ordinarily:
+
+`%USERPROFILE%\Documents\Aerofly FS 4\main.mcf`
+
+Override if needed:
+
+```powershell
+.\start.bat --route-file "D:\Aerofly FS 4\main.mcf"
+```
+
+It parses saved route records containing named Cartesian `Position` values, converting ECEF metres to WGS84 latitude/longitude. The route is fetched by the browser every three seconds; only parsed waypoint records and the route status are sent to the browser. The rest of the configuration file is never exported by the instrument server. Set `--no-route` to disable it.
+
+- The magenta polyline represents the **saved** route's straight point-to-point legs on both ND and map. It does not reconstruct curved procedures, an active FMC leg or a live FMS flight plan. The saved plan may be from an earlier flight: Aerofly can defer writing the file until exit.
+- `NEXT EST.` is a geometric estimate based on the nearest compatible saved leg within 15 NM; if the aircraft is off-route, only saved waypoint symbols/count are shown. ETE is direct-distance / current ground speed, not an FMC prediction.
+- A missing, unreadable, unsupported or empty route is not replaced with fictional waypoints. The Diagnostics normalized data contains `saved_route` with status, modification time when available, and parsed points. If a valid flight plan is not detected, save/exit Aerofly, reload it and check the view. A copy of just the route subsection (not the whole configuration) can help validate the parser against other versions.
+- Demo mode shows an explicitly synthetic route and wind near Venice. It never consults a live saved plan.
+
+The current parser is based on the published MCF record notation and IPACS' description of its global Cartesian coordinates; it has been tested with synthetic fixtures and a published coordinate example, not with the user's live `main.mcf`.
+
+References and credits:
+- [AeroflyReader v1.1.0 TCP and shared memory](https://github.com/jlgabriel/Aerofly-FS4-Bridge/blob/main/simplified/README.md)
+- [AFS4-XCSoar integration](https://github.com/jlgabriel/afs4-xcsoar-integration) by jlgabriel (MIT), reference for the named mapping ABI and the wind convention.
+- [IPACS explanation of route coordinates](https://steamcommunity.com/app/1995890/discussions/0/4027970229989123530/)
+- [Aerofly Missionsgerät](https://fboes.github.io/aerofly-missions/), reference for the saved flight plan workflow.
 
 ## Systems Display telemetry
 
@@ -143,7 +182,7 @@ AeroflyReader TCP NDJSON -> Python standard-library receiver -> unit normalizati
 python -m unittest discover -s tests -v
 node tests/test_frontend.js
 ```
-Python tests cover unit conversion, frame fragmentation, schema rejection, stale data and track, POI loading, and synthetic TCP-to-SSE HTTP loopback. Node tests use a DOM/Canvas stand-in to catch rendering execution errors, not pixel or browser compatibility. Alpha1 was confirmed to work on the user’s simulator. Alpha2 heading and altitude corrections were confirmed on the live simulator. Alpha3 paired layout and alpha4 radio frequency corrections were confirmed by the user. v0.2.0-alpha1 adds synthetic-data tests for systems normalization, unknown values, stale state and both new views. The SYS and paired map/SYS layout were subsequently tested live; the unreliable on_ground flag was observed. v0.2.0-alpha2 adds ground-state heuristic regression tests, including misleading or missing flags, missing AGL, low-altitude uncertainty and unit normalization. The estimated state needs live validation. External tools/SDK references:
+Python tests cover unit conversion, frame fragmentation, schema rejection, stale data and track, POI loading, and synthetic TCP-to-SSE HTTP loopback. Node tests use a DOM/Canvas stand-in to catch rendering execution errors, not pixel or browser compatibility. Alpha1 was confirmed to work on the user’s simulator. Alpha2 heading and altitude corrections were confirmed on the live simulator. Alpha3 paired layout and alpha4 radio frequency corrections were confirmed by the user. v0.2.0-alpha1 adds synthetic-data tests for systems normalization, unknown values, stale state and both new views. The SYS and paired map/SYS layout were subsequently tested live; the unreliable on_ground flag was observed. v0.2.0-alpha2 adds ground-state heuristic regression tests, including misleading or missing flags, missing AGL, low-altitude uncertainty and unit normalization; user reported improvement. v0.3.0-alpha1 adds circular track smoothing, wind ABI/coordinate conversion tests, saved route parser, route file polling, routing endpoint and rendering smoke tests. Live Windows shared-memory wind and the user’s actual MCF file remain unverified. External tools/SDK references:
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge>
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge/tree/main/simplified>
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge/tree/main/simplified/sdk>
