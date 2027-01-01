@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Aerofly External Instruments</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="mark">✦</span><strong>EXTERNAL INSTRUMENTS</strong><span id="aircraft">—</span></div>
+  <nav aria-label="Instrument views">
+    <a href="/?view=all" data-view="all">All</a>
+    <a href="/?view=pfd" data-view="pfd">PFD</a>
+    <a href="/?view=nd" data-view="nd">ND</a>
+    <a href="/?view=map" data-view="map">Map</a>
+    <a href="/?view=diag" data-view="diag">Diag</a>
+  </nav>
+  <div class="statusline"><span id="status" role="status">WAITING</span><button id="full" title="Toggle fullscreen">⛶</button></div>
+</header>
+<main id="deck">
+  <section class="panel" id="pfdPanel">
+    <div class="panel-bar"><strong>PFD</strong><span>PRIMARY FLIGHT</span><a target="_blank" rel="noopener" href="/?view=pfd" title="Open PFD in separate window">↗</a></div>
+    <div class="instrument"><canvas id="pfd" aria-label="Primary flight display"></canvas></div>
+  </section>
+  <section class="panel" id="ndPanel">
+    <div class="panel-bar"><strong>ND</strong><span>NAVIGATION</span><div class="controls"><button id="ndMinus" title="Increase range">−</button><button id="ndRange" title="Cycle range">40 NM</button><button id="ndPlus" title="Decrease range">+</button></div><a target="_blank" rel="noopener" href="/?view=nd" title="Open ND in separate window">↗</a></div>
+    <div class="instrument"><canvas id="nd" aria-label="Navigation display"></canvas></div>
+  </section>
+  <section class="panel" id="mapPanel">
+    <div class="panel-bar"><strong>MAP</strong><span id="mapMode">NORTH UP</span><div class="controls"><button id="mapMinus" title="Zoom out">−</button><button id="mapPlus" title="Zoom in">+</button><button id="follow">Follow</button><button id="tiles">Basemap: off</button></div><a target="_blank" rel="noopener" href="/?view=map" title="Open map in separate window">↗</a></div>
+    <div class="instrument map-body" id="mapBody"><div id="tileLayer"></div><canvas id="map" aria-label="Moving map, drag to pan"></canvas><div id="mapInfo"></div><div id="attribution"><span>POIs: <a href="https://ourairports.com/data/" target="_blank" rel="noopener">OurAirports</a></span><span id="osmCredit" hidden> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Report map issue</a></span></div></div>
+  </section>
+  <section class="panel" id="diagPanel">
+    <div class="panel-bar"><strong>DIAGNOSTICS</strong><span>READ-ONLY</span><a class="download" href="/api/snapshot.json" download>Export JSON</a></div>
+    <div class="diag-content"><p id="diagStatus">Waiting for connection.</p><div class="diag-grid"><div><h2>Normalized flight data</h2><pre id="norm"></pre></div><div><h2>Raw bridge packet</h2><pre id="raw"></pre></div></div></div>
+  </section>
+</main>
+<footer><span id="detail">Connecting…</span><span>SIMULATION ONLY</span></footer>
+<script src="/app.js"></script>
+</body>
+</html>
