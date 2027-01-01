@@ -48,6 +48,17 @@ class TestServer(unittest.TestCase):
         self.assertAlmostEqual(normalize(raw,altitude_unit='ft')['altitude'],5847)
         self.assertAlmostEqual(normalize(raw,selected_altitude_unit='ft')['selected_altitude'],5486.4)
         self.assertAlmostEqual(normalize(raw,true_heading_convention='compass')['heading_true'],165)
+    def test_nav_frequency_units(self):
+        # Regression: 114100000.00 MHz appeared on the ND instead of 114.10.
+        d=normalize(frame(nav1_frequency=114_100_000,nav2_frequency=115_800_000))
+        self.assertEqual(f"{d['nav1']:.2f}",'114.10')
+        self.assertEqual(f"{d['nav2']:.2f}",'115.80')
+        d=normalize(frame(nav1_frequency=114.1,nav2_frequency=115.80))
+        self.assertEqual(f"{d['nav1']:.2f}",'114.10')
+        self.assertEqual(f"{d['nav2']:.2f}",'115.80')
+        self.assertIsNone(normalize(frame(nav1_frequency=0))['nav1'])
+        self.assertIsNone(normalize(frame())['nav2'])
+        self.assertIsNone(normalize(frame(nav1_frequency=float('nan')))['nav1'])
     def test_heading_cardinals(self):
         for angle,expected in [(0,90),(90,0),(180,270),(270,180),(-90,180),(360,90)]:
             d=normalize(frame(true_heading=math.radians(angle)))
@@ -68,6 +79,8 @@ class TestServer(unittest.TestCase):
                 self.assertAlmostEqual(data['frame']['selected_altitude'],9000)
                 self.assertAlmostEqual(data['frame']['heading_true'],48,delta=.1)
                 self.assertAlmostEqual(data['frame']['heading'],45,delta=.1)
+                self.assertAlmostEqual(data['frame']['nav1'],112.5)
+                self.assertAlmostEqual(data['frame']['nav2'],115.8)
             finally: stop.set();worker.join(timeout=1)
     def test_reject_unknown_schema(self):
         with self.assertRaises(ValueError):normalize({'schema':'other'})

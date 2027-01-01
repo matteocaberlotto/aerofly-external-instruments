@@ -1,4 +1,4 @@
-# Aerofly External Instruments — v0.1.0-alpha3
+# Aerofly External Instruments — v0.1.0-alpha4
 
 A lightweight, read-only set of original generic flight instruments for Aerofly FS 4 on Windows. The browser displays an independently drawn PFD, ND and moving map. No cockpit textures are extracted, no commands are sent to the aircraft, and there is no dependency on the PAP3 plugin.
 
@@ -76,7 +76,7 @@ The protocol adapter supports **AeroflyReader v1.1.0** NDJSON telemetry on TCP p
 - The diagnostic export contains the protocol conversion configuration as well as raw and normalized values.
 - No DLL replacement is needed for this update. If updating an existing folder, stop the server and replace only `server.py` and `README.md` for the functional fix (the tests are also updated); preserve downloaded/custom POI data.
 
-The default raw units are metres, metres/s, radians and MHz, with navigation units in the UI. Pitch/bank signs are unchanged from alpha1. To override if a different DLL build already normalizes its values:
+The default raw units are metres, metres/s, radians and Hz for NAV radio frequencies, with navigation units in the UI. Alpha4 converts NAV1/NAV2 from Hz to MHz (e.g. 114100000 Hz → 114.10 MHz); already-normalized MHz values are also accepted, and missing or zero frequencies display as unavailable. To update alpha3, replace only `server.py` and restart the server. Pitch/bank signs are unchanged from alpha1. To override if a different DLL build already normalizes its values:
 
 ```powershell
 .\start.bat --heading-convention compass

@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 KNOTS = 3600 / 1852
 FEET_PER_METRE = 1 / 0.3048
 FPM = 60 * FEET_PER_METRE
-VERSION = "0.1.0-alpha3"
+VERSION = "0.1.0-alpha4"
 MAX_FRAME = 1_000_000
 
 def num(value):
@@ -25,6 +25,14 @@ def num(value):
 def converted(value, factor=1):
     v = num(value)
     return v * factor if v is not None else None
+
+def nav_frequency_mhz(value):
+    # AeroflyReader transmits native Hz in the tested DLL, although its
+    # documentation describes MHz. Accept already-converted MHz as well.
+    v = num(value)
+    if v is None or v <= 0:
+        return None
+    return v / 1_000_000 if v >= 1_000_000 else v
 
 def deg(value, wrap=False):
     v = converted(value, 180 / math.pi)
@@ -70,7 +78,7 @@ def normalize(raw, convention='math', bank_sign=1, pitch_sign=1, *,
         altitude=converted(raw.get('altitude'),altitude_factor), agl=converted(raw.get('height'),altitude_factor), mach=num(raw.get('mach_number')),
         ap=flag('autopilot_master'), selected_heading=heading(raw.get('autopilot_heading'),convention),
         selected_altitude=converted(raw.get('autopilot_altitude'),selected_factor),
-        nav1=num(raw.get('nav1_frequency')), nav2=num(raw.get('nav2_frequency')),
+        nav1=nav_frequency_mhz(raw.get('nav1_frequency')), nav2=nav_frequency_mhz(raw.get('nav2_frequency')),
         course1=heading(raw.get('selected_course_1'),convention),
         course2=heading(raw.get('selected_course_2'),convention),
         nearest=str(raw.get('nearest_airport_id') or '')[:32],
@@ -189,7 +197,7 @@ def demo_loop(store,stop):
                  magnetic_heading=h(45+3*math.sin(t/8)),indicated_airspeed=(218+4*math.sin(t/8))/KNOTS,
                  ground_speed=250/KNOTS,vertical_speed=1400*math.cos(t/12)/FPM,mach_number=.39,
                  autopilot_master=1,autopilot_heading=h(65),autopilot_altitude=altitude(9000,sel_unit),
-                 nav1_frequency=112.5,nav2_frequency=115.8,selected_course_1=h(42),
+                 nav1_frequency=112_500_000,nav2_frequency=115_800_000,selected_course_1=h(42),
                  nearest_airport_id='LIPZ',on_ground=0)
         store.ingest(raw); stop.wait(1/30)
 
