@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from navigation import (WIND_BYTES, KNOTS, decode_wind, wind_from_ecef,
-                        ecef_to_geo, smooth_bearing, parse_mcf_route, RouteFile, SharedWind)
+                        ecef_to_geo, smooth_bearing, parse_mcf_route, parse_mcf_plan, RouteFile, SharedWind)
 
 def ecef(lat,lon):
     a=6378137.0; e2=0.00669437999014
@@ -78,6 +78,44 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(parse_mcf_route(config()),[])
         with self.assertRaises(ValueError): parse_mcf_route(plan[:-4])
         with self.assertRaises(ValueError): parse_mcf_route(plan+config(point('OTHER',0,10,10)))
+    def test_user_route_approach_placeholder(self):
+        # Structure and position values copied from the user's screenshot;
+        # destination is a synthetic continuation to exercise the gap.
+        origin="""<[tmnav_route_origin][LIPZ][0]
+            <[string8u][Identifier][LIPZ]>
+            <[vector3_float64][Position][4374058.96002829 957853.954465722 4526880.32637968]>
+        >"""
+        runway="""<[tmnav_route_departure_runway][22R][1]
+            <[string8u][Identifier][22R]>
+            <[vector3_float64][Position][4373281.48160847 958280.51789463 4527536.7418686]>
+        >"""
+        approach="""<[tmnav_route_approach][I04LY][2]
+            <[string8u][Identifier][I04LY]>
+            <[vector3_float64][Position][0 0 0]>
+            <[list_tmnav_route_modification][Modifications][]
+            >
+            <[string8u][Airport][LFMN]>
+            <[vector3_float64][Direction][0 0 0]>
+            <[float64][Elevation][3.3528]>
+            <[string8u][Transition][]>
+        >"""
+        data=config(origin,runway,approach,point('LFMN',3,43.66,7.22,'destination')).replace('list_tmnav_route_waypoint','pointer_list_tmnav_route_way')
+        plan=parse_mcf_plan(data)
+        self.assertEqual([p['id'] for p in plan['points']],['LIPZ','22R','LFMN'])
+        self.assertAlmostEqual(plan['points'][0]['lat'],45.5,places=1)
+        self.assertFalse(plan['points'][1].get('gap_before',False))
+        self.assertTrue(plan['points'][2]['gap_before'])
+        self.assertEqual(plan['unresolved'],[{'id':'I04LY','kind':'tmnav_route_approach','reason':'no_coordinates','index':2}])
+        self.assertEqual(parse_mcf_plan(config(approach))['points'],[])
+        # A nonzero invalid vector is still rejected, not projected/fabricated.
+        with self.assertRaises(ValueError):
+            parse_mcf_plan(config(approach.replace('[0 0 0]','[1 2 3]',1)))
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)/'main.mcf';p.write_text(data,encoding='utf8')
+            snapshot=RouteFile(p).snapshot()
+            self.assertEqual(snapshot['status'],'saved')
+            self.assertEqual(snapshot['unresolved'][0]['id'],'I04LY')
+            self.assertTrue(snapshot['points'][2]['gap_before'])
     def test_route_read_only_reloads_and_missing(self):
         with tempfile.TemporaryDirectory() as td:
             p=Path(td)/'main.mcf'; reader=RouteFile(p)

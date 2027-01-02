@@ -162,11 +162,12 @@ def ecef_to_geo(x, y, z):
 # Aerofly's text notation has angle-bracket nodes, with three bracket fields:
 # a leaf ends with >, a group has child nodes then its own closing >.
 _TOKEN = re.compile(r'<\s*\[([^\]\r\n]*)\]\s*\[([^\]\r\n]*)\]\s*\[([^\]\r\n]*)\]\s*(>)?|>')
-def parse_mcf_route(content):
-    """Parse only the route subtree and return ordered saved waypoints.
+def parse_mcf_plan(content):
+    """Parse the saved route, retaining unresolved procedure references.
 
-    Direct Identifier and Position fields in tmnav_route_* records are used.
-    Unknown/incomplete records are not silently connected across a bad point.
+    Some records (e.g. tmnav_route_approach) contain Position 0 0 0 because
+    they name a procedure rather than an actual point. Keep a gap flag for
+    the next valid point so direct approximations can be drawn differently.
     """
     stack, routes = [], []
     active = None
@@ -179,15 +180,27 @@ def parse_mcf_route(content):
                 if node is active:
                     routes.append(active['points'])
                     active = None
-                elif node['type'].startswith('tmnav_route_') and 'position' in node['fields']:
+                elif (node['type'].startswith('tmnav_route_') and 'position' in node['fields']
+                      and stack and (stack[-1] is active or stack[-1]['key'].lower() == 'ways')):
+                    # In the real MCF the route records are direct children of
+                    # Ways. Ignore nested procedure Modifications.
                     f = node['fields']
                     ident = f.get('identifier','').strip() or node['key'].strip()
                     pos = f['position'].split()
-                    if not ident or len(pos) != 3:
+                    if len(pos) != 3:
                         raise ValueError('Incomplete route waypoint')
-                    lat, lon = ecef_to_geo(*map(float,pos))
+                    xyz=tuple(map(float,pos))
                     index = int(node['value']) if node['value'].isdigit() else None
-                    active['points'].append((index, dict(id=ident[:24],lat=lat,lon=lon)))
+                    if xyz == (0.0,0.0,0.0):
+                        # The user's I04LY approach has exactly this placeholder.
+                        # Ignore its geometry but keep its identity.
+                        record=dict(id=(ident or 'UNNAMED')[:24],kind=node['type'],reason='no_coordinates')
+                    else:
+                        if not ident:
+                            raise ValueError('Incomplete route waypoint')
+                        lat, lon = ecef_to_geo(*xyz)
+                        record=dict(id=ident[:24],lat=lat,lon=lon)
+                    active['points'].append((index,record))
                     if len(active['points']) > MAX_WAYPOINTS:
                         raise ValueError('Route exceeds waypoint limit')
             continue
@@ -210,17 +223,29 @@ def parse_mcf_route(content):
     if len(nonempty) > 1:
         raise ValueError('Multiple saved route groups; cannot choose safely')
     if not nonempty:
-        return []
+        return {'points':[], 'unresolved':[]}
     entries=nonempty[0]
     indices=[i for i,_ in entries]
     if all(i is not None for i in indices) and len(set(indices)) == len(indices):
         entries=sorted(entries,key=lambda p:p[0])
-    points=[]
-    for _,p in entries:
+    points,unresolved=[],[]
+    pending_gap=False
+    for index,p in entries:
+        if 'reason' in p:
+            unresolved.append({**p,'index':index})
+            pending_gap=True
+            continue
         if points and abs(points[-1]['lat']-p['lat'])<1e-7 and abs(angle_delta(points[-1]['lon'],p['lon']))<1e-7:
             continue
+        if pending_gap and points:
+            p={**p,'gap_before':True}
+        pending_gap=False
         points.append(p)
-    return points
+    return {'points':points,'unresolved':unresolved}
+
+def parse_mcf_route(content):
+    """Compatibility helper returning just the resolved waypoint list."""
+    return parse_mcf_plan(content)['points']
 
 def default_route_file():
     """Windows Documents location, including redirected OneDrive/Known Folder."""
@@ -278,8 +303,8 @@ class RouteFile:
                     content=data.decode('utf-16')
                 else:
                     content=data.decode('utf-8-sig',errors='replace')
-                points=parse_mcf_route(content)
-                self.data={'status':'saved' if points else 'no_route','points':points,'source':'main.mcf','modified':st.st_mtime}
+                plan=parse_mcf_plan(content)
+                self.data={'status':'saved' if plan['points'] else 'no_route',**plan,'source':'main.mcf','modified':st.st_mtime}
                 self.signature=signature
             except FileNotFoundError:
                 self.signature=None

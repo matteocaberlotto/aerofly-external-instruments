@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent
 KNOTS = 3600 / 1852
 FEET_PER_METRE = 1 / 0.3048
 FPM = 60 * FEET_PER_METRE
-VERSION = "0.3.0-alpha1"
+VERSION = "0.3.0-alpha2"
 MAX_FRAME = 1_000_000
 
 def num(value):
@@ -96,6 +96,7 @@ def normalize(raw, convention='math', bank_sign=1, pitch_sign=1, *,
         heading=mag_h, heading_true=true_h, ias=converted(raw.get('indicated_airspeed'),KNOTS),
         gs=gs, vs=converted(raw.get('vertical_speed'),FPM),
         altitude=converted(raw.get('altitude'),altitude_factor), agl=agl, mach=num(raw.get('mach_number')),
+        # Observed stuck at raw zero on the tested DLL; diagnostics only.
         ap=flag('autopilot_master'), selected_heading=heading(raw.get('autopilot_heading'),convention),
         selected_altitude=converted(raw.get('autopilot_altitude'),selected_factor),
         nav1=nav_frequency_mhz(raw.get('nav1_frequency')), nav2=nav_frequency_mhz(raw.get('nav2_frequency')),

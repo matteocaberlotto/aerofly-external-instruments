@@ -1,23 +1,26 @@
 /* Lightweight execution smoke test: DOM/Canvas stand-ins, not a visual browser test. */
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
 const script=fs.readFileSync(require('node:path').join(__dirname,'../web/app.js'),'utf8');
+const css=fs.readFileSync(require('node:path').join(__dirname,'../web/style.css'),'utf8');
+assert.match(css,/\.single #diagPanel\.selected\s*\{\s*display:flex\s*\}/);
 for(const view of ['all','dual','pfd','nd','map','sys','map-sys','diag']){
  let eventSource,render;
- const elements=new Map(),storage=new Map(),drawn=new Set(),classes=new Set(),scales=[],labels=[];let depth=0,drawCalls=0,currentCanvas=null;
+ const elements=new Map(),storage=new Map(),drawn=new Set(),classes=new Set(),selectedPanels=new Set(),scales=[],labels=[],dashes=[];let depth=0,drawCalls=0,currentCanvas=null;
  const ctx=new Proxy({}, {get(t,k){
    if(k==='save')return()=>depth++;
    if(k==='restore')return()=>{depth--;assert(depth>=0)};
    if(k==='scale')return(x,y)=>{assert(Number.isFinite(x)&&Number.isFinite(y));scales.push([currentCanvas,x,y])};
+   if(k==='setLineDash')return(v)=>dashes.push([currentCanvas,Array.from(v)]);
    if(k==='createLinearGradient')return()=>({addColorStop(){}});
    if(k==='fillText')return(label)=>{drawCalls++;drawn.add(currentCanvas);labels.push([currentCanvas,label])};
    if(k==='fillRect'||k==='stroke')return()=>{drawCalls++;drawn.add(currentCanvas)};
    return ()=>{};
  },set(){return true}});
- function element(id){if(!elements.has(id))elements.set(id,{clientWidth:view==='dual'?511:view==='map-sys'?(id==='map'?547:475):1024,clientHeight:view==='dual'?566:view==='map-sys'?(id==='map'?532:566):500,width:0,height:0,style:{},dataset:{},classList:{add(x){if(id==='body')classes.add(x)},remove(){},toggle(){}},addEventListener(){},replaceChildren(){},appendChild(){},getContext(){currentCanvas=id;return ctx}});return elements.get(id)}
+ function element(id){if(!elements.has(id))elements.set(id,{clientWidth:view==='dual'?511:view==='map-sys'?(id==='map'?547:475):1024,clientHeight:view==='dual'?566:view==='map-sys'?(id==='map'?532:566):500,width:0,height:0,style:{},dataset:{},classList:{add(x){if(id==='body')classes.add(x);if(x==='selected')selectedPanels.add(id)},remove(){},toggle(){}},addEventListener(){},replaceChildren(){},appendChild(){},getContext(){currentCanvas=id;return ctx}});return elements.get(id)}
  const sandbox={document:{body:element('body'),documentElement:element('html'),getElementById:element,querySelectorAll:()=>[],createElement:()=>element('image')},
    location:{search:'?view='+view},URLSearchParams,Math,Number,JSON,Map,devicePixelRatio:1,
    localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},
-   performance:{now:()=>2000},fetch:async()=>({json:async()=>[]}),requestAnimationFrame:cb=>render=cb,
+   performance:{now:()=>2000},fetch:async(url)=>({json:async()=>url==='/api/diagnostic'?{status:'live',detail:'test',frame:{selected_heading:90},raw:{autopilot_heading:0},route:{status:'saved',points:[],unresolved:[{id:'I04LY'}]}}:[]}),requestAnimationFrame:cb=>render=cb,
    EventSource:function(){eventSource=this},setInterval:()=>{},console};
  vm.createContext(sandbox);vm.runInContext(script,sandbox);
  vm.runInContext(`route={status:'demo',points:[{id:'WPTA',lat:45.45,lon:12.25},{id:'WPTB',lat:45.6,lon:12.4},{id:'WPTC',lat:45.7,lon:12.55}]}`,sandbox);
@@ -30,6 +33,11 @@ for(const view of ['all','dual','pfd','nd','map','sys','map-sys','diag']){
    for(const label of ['WIND MAG','300° / 18 KT','DEMO ROUTE','NEXT EST. WPTB','WPTB'])assert(ndLabels.includes(label),view+': '+label);
  }
  if(['all','map','map-sys'].includes(view))assert(element('mapInfo').textContent.includes('DEMO ROUTE'));
+ if(['all','dual','pfd'].includes(view)){
+   const pfdLabels=labels.filter(([id])=>id==='pfd').map(([,label])=>String(label));
+   assert(pfdLabels.includes('TRK MAG'));assert(!pfdLabels.includes('SELECTED HDG'));assert(!pfdLabels.includes('065°'));
+ }
+ assert(!labels.some(([id,label])=>id==='nd'&&label==='HDG 065°'));
  if(view==='dual'){
   assert(classes.has('dual'));assert(!classes.has('single'));
   assert(drawn.has('pfd'));assert(drawn.has('nd'));assert(!drawn.has('map'));assert(!drawn.has('sys'));
@@ -67,6 +75,19 @@ for(const view of ['all','dual','pfd','nd','map','sys','map-sys','diag']){
   assert(missing.includes('NO DATA'));assert(missing.includes('GROUND STATE —'));
   assert(!missing.includes('NOT RUNNING'));assert(!missing.includes('UP'));assert(!missing.includes('0%'));
  }
+ if(['nd','map','map-sys','all','dual'].includes(view)){
+  vm.runInContext(`route.points[1].gap_before=true;route.unresolved=[{id:'I04LY',reason:'no_coordinates'}]`,sandbox);
+  labels.length=0;dashes.length=0;render(2040);
+  if(['nd','all','dual'].includes(view)){
+   assert(labels.some(([id,label])=>id==='nd'&&label==='NEXT KNOWN WPTB'));
+   assert(labels.some(([id,label])=>id==='nd'&&label==='DASHED = DIRECT'));
+   assert(dashes.some(([id,ds])=>id==='nd'&&ds.join(',')==='7,6'));
+  }
+  if(['all','map','map-sys'].includes(view)){
+   assert(dashes.some(([id,ds])=>id==='map'&&ds.join(',')==='7,6'));
+   assert(element('mapInfo').textContent.includes('dashed = direct'));
+  }
+ }
  if(view==='nd'){
   // Do not leak a stale synthetic route after a live server restart;
   // no wind must render as unavailable rather than calm.
@@ -81,5 +102,15 @@ for(const view of ['all','dual','pfd','nd','map','sys','map-sys','diag']){
  eventSource.onerror();render(2160);assert.equal(depth,0);
  if(['all','sys','map-sys'].includes(view))assert(labels.some(([id,label])=>id==='sys'&&label==='NO LIVE DATA'));
 
+ if(view==='diag'){
+  assert(selectedPanels.has('diagPanel'));assert(classes.has('single'));
+  // Let the async diagnostic fetch settle before checking both columns.
+  setImmediate(()=>{
+   assert(element('norm').textContent.includes('I04LY'));
+   assert(element('raw').textContent.includes('autopilot_heading'));
+   assert(element('diagStatus').textContent.includes('LIVE'));
+   console.log('Diagnostic columns: OK');
+  });
+ }
  console.log('Frontend smoke:',view,'OK');
 }
