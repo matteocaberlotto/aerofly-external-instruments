@@ -26,7 +26,11 @@ def smooth_bearing(previous, current, dt, tau=1.5):
     return current % 360 if previous is None else (previous + (1 - math.exp(-max(0, dt) / tau)) * angle_delta(current, previous)) % 360
 
 def wind_from_ecef(lat, lon, xyz):
-    """Reader ECEF vector points FROM, as documented by its XCSoar integration."""
+    """Project Reader ECEF wind velocity and return meteorological FROM bearing.
+
+    Live v1.1.0 telemetry points TO (256° vs cockpit 077°).
+    Reverse the horizontal bearing once, at the source.
+    """
     if not (finite(lat) and finite(lon) and -90 <= lat <= 90 and len(xyz) == 3 and all(finite(v) for v in xyz)):
         return None
     x, y, z = xyz
@@ -37,7 +41,7 @@ def wind_from_ecef(lat, lon, xyz):
     north = -math.sin(a)*math.cos(b)*x - math.sin(a)*math.sin(b)*y + math.cos(a)*z
     speed = math.hypot(east, north)
     return dict(wind_speed=speed*KNOTS,
-                wind_from_true=math.degrees(math.atan2(east, north)) % 360 if speed >= .1 else None)
+                wind_from_true=(math.degrees(math.atan2(east, north)) + 180) % 360 if speed >= .1 else None)
 
 def decode_wind(sample, raw):
     """Accept the published v1.1.0 shared-memory layout only when it matches TCP."""

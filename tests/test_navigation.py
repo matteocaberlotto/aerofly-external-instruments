@@ -42,17 +42,26 @@ class NavigationTests(unittest.TestCase):
     def test_wind_from_direction(self):
         # At equator/prime meridian, ECEF +Y = east and +Z = north.
         d=wind_from_ecef(0,0,(0,10,0))
-        self.assertAlmostEqual(d['wind_from_true'],90)
+        self.assertAlmostEqual(d['wind_from_true'],270)
         self.assertAlmostEqual(d['wind_speed'],10*KNOTS)
-        self.assertAlmostEqual(wind_from_ecef(0,0,(0,0,-10))['wind_from_true'],180)
+        self.assertAlmostEqual(wind_from_ecef(0,0,(0,0,-10))['wind_from_true'],0)
         self.assertIsNone(wind_from_ecef(0,0,(0,0,0))['wind_from_true'])
         self.assertEqual(wind_from_ecef(0,0,(0,0,0))['wind_speed'],0)
         self.assertIsNone(wind_from_ecef(45,12,(0,999,0)))
         self.assertIsNone(wind_from_ecef(45,12,(0,float('nan'),0)))
-        # East wind at Venice: projection has no dependence on latitude.
+        # Eastward wind velocity at Venice: a westerly wind.
         lon=math.radians(12.32)
         d=wind_from_ecef(45.52,12.32,(-math.sin(lon)*12,math.cos(lon)*12,0))
-        self.assertAlmostEqual(d['wind_from_true'],90);self.assertAlmostEqual(d['wind_speed'],12*KNOTS)
+        self.assertAlmostEqual(d['wind_from_true'],270);self.assertAlmostEqual(d['wind_speed'],12*KNOTS)
+    def test_live_wind_direction_regression(self):
+        # Reported ND 256° / 5 kt vs cockpit 077° / 5 kt.
+        # The reciprocal of 256° is 076°, within 1° of the cockpit.
+        for bearing, expected in [(256,76),(0,180),(180,0),(359,179)]:
+            angle=math.radians(bearing)
+            speed=5/KNOTS
+            d=wind_from_ecef(0,0,(0,speed*math.sin(angle),speed*math.cos(angle)))
+            self.assertAlmostEqual(d['wind_from_true'],expected)
+            self.assertAlmostEqual(d['wind_speed'],5)
     def test_decode_wind_matches_tcp(self):
         data=bytearray(WIND_BYTES)
         lat,lon=math.radians(45.52),math.radians(12.32)
@@ -60,7 +69,7 @@ class NavigationTests(unittest.TestCase):
         struct.pack_into('<ddd',data,16,lat,lon,4500)
         struct.pack_into('<ddd',data,192,-math.sin(lon)*12,math.cos(lon)*12,0)
         raw=dict(version='1.1.0',update_counter=99,latitude=lat,longitude=lon,altitude=4500)
-        self.assertAlmostEqual(decode_wind(data,raw)['wind_from_true'],90)
+        self.assertAlmostEqual(decode_wind(data,raw)['wind_from_true'],270)
         for changes in (dict(version='2.0'),dict(update_counter=10000),dict(latitude=0),dict(altitude=100),dict(update_counter=None)):
             self.assertIsNone(decode_wind(data,{**raw,**changes}))
         self.assertIsNone(decode_wind(data[:100],raw))

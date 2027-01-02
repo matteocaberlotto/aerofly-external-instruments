@@ -1,4 +1,4 @@
-# Aerofly External Instruments — v0.3.0-alpha2
+# Aerofly External Instruments — v0.3.0-alpha3
 
 A lightweight, read-only set of original generic flight instruments for Aerofly FS 4 on Windows. The browser displays an independently drawn PFD, ND, moving map and Systems Display (SYS). No cockpit textures are extracted, no commands are sent to the aircraft, and there is no dependency on the PAP3 plugin.
 
@@ -56,7 +56,11 @@ Double-click **demo.bat**. Every view is marked DEMO and uses explicit synthetic
 - When data goes stale/disconnects, PFD, ND and SYS are replaced by explicit warning screens, while the map flags the last position as stale.
 - ND range and map zoom/basemap preference persist locally in the browser.
 
-## Navigation upgrade (v0.3.0-alpha1 / alpha2)
+## Navigation upgrade (v0.3.0-alpha1 / alpha2 / alpha3)
+
+**Updating v0.3.0-alpha2 to alpha3:** stop the server, replace `server.py` and `navigation.py`, then restart the server. No DLL, browser assets or POI changes needed.
+
+Alpha3 corrects the live-reported 180° wind-direction inversion (cockpit 077° / 5 kt versus ND 256° / 5 kt). The reciprocal bearing is applied at the wind source, correcting both the numeric indication and the arrow while preserving speed and magnetic variation handling. Live confirmation of the correction is pending.
 
 **Updating v0.3.0-alpha1 to alpha2:** replace `server.py`, `navigation.py`, `web/app.js` and `web/style.css`, then restart the server and reload the browser windows. No DLL update or POI changes needed.
 
@@ -73,7 +77,7 @@ Alpha2 resolves three live-reported issues:
 
 The existing TCP telemetry remains the source of all existing primary flight and systems indications. The Reader's TCP documentation does not list a wind field, but AeroflyReader v1.1.0 also exposes an ECEF wind vector through the named Windows shared-memory mapping `AeroflyReaderData`. The app opens the existing mapping using read-only Win32 APIs; it never creates, modifies or writes to it. The supplemental measurement is accepted only with the reported v1.1.0 TCP version, valid mapping header/counter and matching position/altitude. Non-Windows or remote TCP sessions, unavailable/incompatible/stale shared memory and invalid vectors all yield an unavailable wind indication; existing instruments remain operational.
 
-The horizontal wind vector is projected into the local north/east frame using the convention documented in the XCSoar integration (the vector denotes wind FROM). Wind speed is in knots; the numeric direction is magnetic if both headings are available, otherwise true. The cyan arrow points **toward** the direction the air moves, relative to aircraft heading. Calm is displayed only for a valid near-zero measurement.
+The horizontal ECEF wind vector is projected into the local north/east frame. Live AeroflyReader v1.1.0 observations showed that its direction represents wind TO, rather than FROM as previously assumed from the XCSoar integration. Alpha3 adds 180° to the projected bearing (modulo 360°) to obtain the meteorological wind FROM direction. Wind speed is in knots; the numeric direction is magnetic if both headings are available, otherwise true. The cyan arrow points **toward** the direction the air moves, relative to aircraft heading. Calm is displayed only for a valid near-zero measurement.
 
 The wind indication was confirmed working on the user’s simulator. Set a known wind in Aerofly and compare the direction and speed. Diagnostics exposes `wind_source`, `wind_speed`, `wind_from_true` and `wind_from_mag`. If it fails, run with `--no-wind` to disable the supplementary reader; it is not required for TCP.
 
@@ -100,7 +104,7 @@ The current parser is based on published MCF notation and IPACS’ description o
 
 References and credits:
 - [AeroflyReader v1.1.0 TCP and shared memory](https://github.com/jlgabriel/Aerofly-FS4-Bridge/blob/main/simplified/README.md)
-- [AFS4-XCSoar integration](https://github.com/jlgabriel/afs4-xcsoar-integration) by jlgabriel (MIT), reference for the named mapping ABI and the wind convention.
+- [AFS4-XCSoar integration](https://github.com/jlgabriel/afs4-xcsoar-integration) by jlgabriel (MIT), reference for the named mapping ABI; the direction convention is corrected based on live Aerofly observations.
 - [IPACS explanation of route coordinates](https://steamcommunity.com/app/1995890/discussions/0/4027970229989123530/)
 - [Aerofly Missionsgerät](https://fboes.github.io/aerofly-missions/), reference for the saved flight plan workflow.
 
@@ -191,7 +195,7 @@ AeroflyReader TCP NDJSON -> Python standard-library receiver -> unit normalizati
 python -m unittest discover -s tests -v
 node tests/test_frontend.js
 ```
-Python tests cover unit conversion, frame fragmentation, schema rejection, stale data and track, POI loading, and synthetic TCP-to-SSE HTTP loopback. Node tests use a DOM/Canvas stand-in to catch rendering execution errors, not pixel or browser compatibility. Alpha1 was confirmed to work on the user’s simulator. Alpha2 heading and altitude corrections were confirmed on the live simulator. Alpha3 paired layout and alpha4 radio frequency corrections were confirmed by the user. v0.2.0-alpha1 adds synthetic-data tests for systems normalization, unknown values, stale state and both new views. The SYS and paired map/SYS layout were subsequently tested live; the unreliable on_ground flag was observed. v0.2.0-alpha2 adds ground-state heuristic regression tests, including misleading or missing flags, missing AGL, low-altitude uncertainty and unit normalization; user reported improvement. v0.3.0-alpha1 adds circular track smoothing, wind ABI/coordinate conversion tests, saved route parser, route file polling, routing endpoint and rendering smoke tests. The user confirmed live wind works. Alpha2 adds procedure-placeholder, display suppression and diagnostic-column regressions; the real complete saved route and CSS on the user’s browser still require validation. External tools/SDK references:
+Python tests cover unit conversion, frame fragmentation, schema rejection, stale data and track, POI loading, and synthetic TCP-to-SSE HTTP loopback. Node tests use a DOM/Canvas stand-in to catch rendering execution errors, not pixel or browser compatibility. Alpha1 was confirmed to work on the user’s simulator. Alpha2 heading and altitude corrections were confirmed on the live simulator. Alpha3 paired layout and alpha4 radio frequency corrections were confirmed by the user. v0.2.0-alpha1 adds synthetic-data tests for systems normalization, unknown values, stale state and both new views. The SYS and paired map/SYS layout were subsequently tested live; the unreliable on_ground flag was observed. v0.2.0-alpha2 adds ground-state heuristic regression tests, including misleading or missing flags, missing AGL, low-altitude uncertainty and unit normalization; user reported improvement. v0.3.0-alpha1 adds circular track smoothing, wind ABI/coordinate conversion tests, saved route parser, route file polling, routing endpoint and rendering smoke tests. The user confirmed live wind works. Alpha2 adds procedure-placeholder, display suppression and diagnostic-column regressions; the user confirmed live waypoint, map route and diagnostics rendering. Alpha3 adds a regression for the reported reciprocal wind direction, cardinal bearings and unchanged wind speed. The corrected direction still requires live confirmation. External tools/SDK references:
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge>
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge/tree/main/simplified>
 - <https://github.com/jlgabriel/Aerofly-FS4-Bridge/tree/main/simplified/sdk>
